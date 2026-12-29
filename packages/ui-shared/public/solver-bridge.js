@@ -75,7 +75,7 @@
     return {
       v: 3,
       schemaVersion: 3,
-      appVersion: '2.9.13',
+      appVersion: '2.9.14',
       id: uid(),
       revision: 1,
       updatedAt: new Date().toISOString(),
@@ -114,7 +114,7 @@
         tsel: '', tpCls: '', tpQ: '', tpOnlyBranch: false, tpHideOther: false,
         unTab: 'class', dutyTab: 'weekly',
         openCls: '', openRoom: '', diagOpen: false, pmLock: false, bused: false,
-        theme: 'auto'
+        theme: 'auto', uiStyle: 'modern'
       }
     };
   }
@@ -477,7 +477,7 @@
     const cleanUiState = sanitizeExportProject(S);
     return {
       schemaVersion: 3,
-      appVersion: '2.9.13',
+      appVersion: '2.9.14',
       id: S.id || uid(),
       revision: Number(S.revision || 1),
       updatedAt: new Date().toISOString(),
@@ -781,6 +781,8 @@
 
   function buildModel(S) {
     const SK = Object.keys(S.subjects || {});
+    const isDualShiftSug = S.school && S.school.educationMode === 'dual_shift';
+    const clsSkipLunch = S.classes.map(cObj => Boolean(isDualShiftSug && cObj && (cObj.shift === 'morning' || cObj.shift === 'afternoon')));
     const D = +S.school.D, P = +S.school.P, N = D * P;
     const ci = new Map(S.classes.map((c, i) => [c.id, i])), ti = new Map(S.teachers.map((t, i) => [t.id, i]));
     const classes = S.classes.map(c => {
@@ -803,7 +805,7 @@
       cards.push({ id: cd.id, c: ci.get(cd.classId), t: ti.has(cd.teacherId) ? ti.get(cd.teacherId) : -1, l, sj: SK.indexOf(cd.subj), pats, ch });
     }
     const ex = EP.CX.expand({ P, cards }, cards.map(c => c.ch));
-    const rules = { diff: false, diffSoft: 0, noLunch: false, noLunchSoft: 0, forbid: {}, pairs: [], tcDayHard: false, tcDaySoft: 0, tcGapHard: false, tcGapSoft: 0, tcMaxHard: 0, tcMaxSoft: 0, tcMaxLim: 0, heavySoft: 0, heavyLate: Math.max(1, P - 2), heavySjSet: null };
+    const rules = { diff: false, diffSoft: 0, noLunch: false, noLunchSoft: 0, clsSkipLunch, forbid: {}, pairs: [], tcDayHard: false, tcDaySoft: 0, tcGapHard: false, tcGapSoft: 0, tcMaxHard: 0, tcMaxSoft: 0, tcMaxLim: 0, heavySoft: 0, heavyLate: Math.max(1, P - 2), heavySjSet: null };
     const softLvlW = (lv, hi, nm, pr) => lv === 'HIGH' ? hi : lv === 'PREFERENCE' ? pr : nm;
     for (const r of S.rules || []) {
       if (!r.on) continue;
@@ -841,10 +843,23 @@
         if (anyH) {
           rules.heavySjSet = sjMask;
           if (lv === 'HARD') {
-            SK.forEach((k, idx) => {
-              if (!sjMask[idx]) return;
-              for (let lp = Math.max(1, P - 2); lp < P; lp++) (rules.forbid[idx] = rules.forbid[idx] || []).push(lp);
+            // solver_cpsat.py ile %100 uyumlu: tum siniflarda (veya tekil sinif kapasitesinde) sabah kapasitesine sigiyorsa zorunlu yasak uygula
+            const lateStart = Math.max(1, P - 2);
+            const allClassesFit = (S.classes || []).every(cObj => {
+              const clSet = new Set(cObj.closed || []);
+              let capH = 0;
+              for (let di = 0; di < D; di++) for (let pi = 0; pi < lateStart; pi++) if (!clSet.has(di + '-' + pi)) capH++;
+              const reqH = (S.cards || []).reduce((acc, cd) => acc + (cd.classId === cObj.id && isHeavySubjectKey(S, cd.subj) ? (+cd.hours || 0) : 0), 0);
+              return reqH <= capH;
             });
+            if (allClassesFit) {
+              SK.forEach((k, idx) => {
+                if (!sjMask[idx]) return;
+                for (let lp = lateStart; lp < P; lp++) (rules.forbid[idx] = rules.forbid[idx] || []).push(lp);
+              });
+            } else {
+              rules.heavySoft = Math.max(rules.heavySoft, 36);
+            }
           } else {
             rules.heavySoft = Math.max(rules.heavySoft, softLvlW(lv, 12, 6, 2.5));
           }
@@ -1857,14 +1872,16 @@
     // İmkânsız Blok Paritesi / Bitişik Saat Kapasitesi Ön-Kontrolü (örn. 7 saatlik 5 günde 16×2 sa sığmaz)
     const lunchAfter = Number(S.school.lunchAfter || 0);
     const lunchHard = S.rules.some(r => r.type === 'lunch' && isRuleHard(r));
-    const maxSegCap = (avObj, dmaxVal, minLen) => {
+    const isDualShiftMode = S.school && S.school.educationMode === 'dual_shift';
+    const clsUsesLunch = cObj => !(isDualShiftMode && cObj && (cObj.shift === 'morning' || cObj.shift === 'afternoon'));
+    const maxSegCap = (avObj, dmaxVal, minLen, splitLunch = true) => {
       const av = avObj || {};
       const effDmax = Number(dmaxVal) > 0 ? Math.min(P, Number(dmaxVal)) : P;
       let cap = 0;
       for (let d = 0; d < D; d++) {
         let run = 0, dayCap = 0;
         for (let p = 0; p < P; p++) {
-          if (lunchHard && lunchAfter > 0 && p === lunchAfter && run > 0) {
+          if (splitLunch && lunchHard && lunchAfter > 0 && p === lunchAfter && run > 0) {
             dayCap += Math.floor(run / minLen);
             run = 0;
           }
@@ -1888,11 +1905,12 @@
     for (const c of S.classes) {
       const clsCards = S.cards.filter(cd => cd.classId === c.id && !cd.studentGroupId);
       if (!clsCards.length) continue;
+      const splitL = clsUsesLunch(c);
       for (let minLen = 2; minLen <= P; minLen++) {
         let need = 0;
         for (const cd of clsCards) need += cardMinBlocksGe(cd, minLen);
         if (!need) continue;
-        const cap = maxSegCap(c.av, P, minLen);
+        const cap = maxSegCap(c.av, P, minLen, splitL);
         if (need > cap) {
           out.push({
             lvl: 'err',
@@ -1907,11 +1925,12 @@
     for (const x of T) {
       if (!x.load) continue;
       const tCards = S.cards.filter(cd => cd.teacherId === x.t.id || cd.coTeacherId === x.t.id);
+      const tSplitL = tCards.some(cd => clsUsesLunch((S.classes || []).find(cl => cl.id === cd.classId)));
       for (let minLen = 2; minLen <= P; minLen++) {
         let need = 0;
         for (const cd of tCards) need += cardMinBlocksGe(cd, minLen);
         if (!need) continue;
-        const cap = maxSegCap(x.t.av, x.t.dmax || P, minLen);
+        const cap = maxSegCap(x.t.av, x.t.dmax || P, minLen, tSplitL);
         if (need > cap) {
           out.push({
             lvl: 'err',
@@ -2236,13 +2255,17 @@
     /* 6) Öğle arası blok koruması */
     {
       const r = ruleOf('lunch'), la = Number(S.school.lunchAfter || 0), items = [];
+      const isDual = S.school && S.school.educationMode === 'dual_shift';
       let ck = 0, sat = 0;
       if (la > 0 && la < P) for (const x of pl) {
-        if (x.len < 2) continue; ck++;
+        if (x.len < 2) continue;
+        const cObj = S.classes[x.b.c];
+        if (isDual && cObj && (cObj.shift === 'morning' || cObj.shift === 'afternoon')) continue;
+        ck++;
         if (x.p < la && x.p + x.len > la) items.push({ text: `${cNm(x.b.c)} · ${sjName(x.card)} (${tNm(x.b.t)}): ${where(x)} öğle arasını bölüyor`, classId: cId(x.b.c), teacherId: tId(x.b.t), day: x.d });
         else sat++;
       }
-      push({ key: 'lunch', title: 'Öğle Arası Blok Koruması', desc: `Çok saatli bloklar öğle arası (${la || '—'}. dersten sonra) ile bölünmez.`, on: Boolean(r && r.on), level: lvOf(r), unit: 'blok', checked: ck, satisfied: sat, items });
+      push({ key: 'lunch', title: 'Öğle Arası Blok Koruması', desc: `Çok saatli bloklar öğle arası (${la || '—'}. dersten sonra) ile bölünmez${isDual ? ' (sabahçı/öğlenci yarım gün devreler hariç)' : ''}.`, on: Boolean(r && r.on), level: lvOf(r), unit: 'blok', checked: ck, satisfied: sat, items });
     }
 
     /* 7) Saat yasakları & 8) Aynı gün olmasın çiftleri */
@@ -2271,15 +2294,40 @@
       push({ key: 'pair:' + r.id, title: `Aynı Gün Olmasın: ${SN(S, r.a)} / ${SN(S, r.b)}`, desc: 'İki ders aynı şubede aynı güne denk gelmez.', on: Boolean(r.on), level: lvOf(r), unit: 'şube', checked: ck, satisfied: sat, items });
     }
 
-    /* 9) Sınıf başına öğretmen ders sınırı */
+    /* 9) Sınıf başına öğretmen branş dışı / kapsam ders sınırı */
     {
       const rs = (S.rules || []).filter(z => z.type === 'tclass');
-      if (rs.length) {
-        const on = rs.some(z => z.on);
-        const vio = on ? tcAll(S) : [];
-        const covered = S.cards.filter(c => { const t = S.teachers.find(x => x.id === c.teacherId); return t && tcRulesFor(S, t).length; });
-        push({ key: 'tclass', title: 'Sınıf Başına Öğretmen Ders Sınırı', desc: 'Bir öğretmenin bir şubede okutabileceği azami saat sınırı.', on, level: 'HARD', unit: 'ders kartı', checked: covered.length, satisfied: covered.length - vio.length, items: vio.map(v => ({ text: `${v.t.name} → ${cName(S, v.c.classId)} ${SN(S, v.c.subj)}: ${v.v.h} sa (sınır ${v.v.r.max})`, teacherId: v.t.id, classId: v.c.classId })) });
+      const activeRs = rs.filter(z => z.on);
+      const on = activeRs.length > 0;
+      const vio = on ? tcAll(S) : [];
+      const pairKeys = new Set();
+      const violPairs = new Set();
+      for (const c of (S.cards || [])) {
+        if (!c.teacherId) continue;
+        const t = (S.teachers || []).find(x => x.id === c.teacherId);
+        if (t && tcRulesFor(S, t).length) pairKeys.add(`${t.id}|${c.classId}`);
       }
+      for (const v of vio) {
+        if (v && v.t && v.c) violPairs.add(`${v.t.id}|${v.c.classId}`);
+      }
+      const scopeDesc = activeRs.length
+        ? activeRs.map(r => `en fazla ${r.max} saat ${(EP.SCOPE && EP.SCOPE[r.scope]) || r.scope || 'branş dışı'}`).join('; ')
+        : 'Kural ve Kısıt Yönetimi ekranında tanımlandığında öğretmen-şube bazında denetlenir';
+      push({
+        key: 'tclass',
+        title: 'Sınıf Başına Öğretmen Ders Sınırı (Görevlendirme Kısıtı)',
+        desc: `Bir öğretmenin aynı şubede alabileceği ders saati sınırı (${scopeDesc}).`,
+        on,
+        level: 'HARD',
+        unit: 'öğretmen-sınıf',
+        checked: pairKeys.size,
+        satisfied: Math.max(0, pairKeys.size - violPairs.size),
+        items: vio.map(v => ({
+          text: `${v.t.name} → ${cName(S, v.c.classId)} (${SN(S, v.c.subj)}): ${v.v.h} saat atanmış (sınır: en fazla ${v.v.r.max} saat)`,
+          teacherId: v.t.id,
+          classId: v.c.classId
+        }))
+      });
     }
 
     /* 10) Öğretmen günlük / ardışık / haftalık sınırlar */
@@ -4266,8 +4314,11 @@
     const tcGapHardRule = (S.rules || []).find(r => r.type === 'tc_gap' && isRuleHard(r)) || null;
     const tcMaxHardRule = (S.rules || []).find(r => r.type === 'tc_max_h' && isRuleHard(r)) || null;
     const tcMaxHardLimit = tcMaxHardRule ? Math.max(1, Math.floor(Number(tcMaxHardRule.max || 2))) : 0;
+    const heavyHardRule = (S.rules || []).find(r => r.type === 'heavy_morning' && isRuleHard(r)) || null;
     const lunchAfter = Number(S.school.lunchAfter || 0);
     const SK = Object.keys(S.subjects || {});
+    const isDualShiftSug = S.school && S.school.educationMode === 'dual_shift';
+    const clsHasLunchBreak = clsObj => !(isDualShiftSug && clsObj && (clsObj.shift === 'morning' || clsObj.shift === 'afternoon'));
 
     const forbidBySubj = new Map();
     for (const r of (S.rules || [])) {
@@ -4308,11 +4359,32 @@
     const lockingBlockHits = new Map(); // lockedBid -> { bid, cd, pl, blockedUnplaced: Set }
     const unassignedCards = new Map();
     const unplacedCards = new Map(); // cardId -> { cd, cls, t, maxLen, blocks: [] }
-    const ruleHits = { lunch: new Set(), diff: new Set(), pair: new Map(), forbid: new Map() };
+    const ruleHits = {
+      lunch: new Set(),
+      diff: new Set(),
+      tc_day: new Set(),
+      tc_gap: new Set(),
+      tc_max_h: new Set(),
+      heavy_morning: new Set(),
+      pair: new Map(),
+      forbid: new Map()
+    };
 
     const ensureT = t => {
       if (!tInfo.has(t.id)) {
-        tInfo.set(t.id, { t, blocks: [], hours: 0, closedByDay: new Map(), dmaxBlocks: new Set(), cmaxBlocks: new Set(), busyBlocks: new Set(), diffBlocks: new Set() });
+        tInfo.set(t.id, {
+          t,
+          blocks: [],
+          hours: 0,
+          closedByDay: new Map(),
+          dmaxBlocks: new Set(),
+          cmaxBlocks: new Set(),
+          busyBlocks: new Set(),
+          diffBlocks: new Set(),
+          tcDayBlocks: new Set(),
+          tcGapBlocks: new Set(),
+          tcMaxBlocks: new Set()
+        });
       }
       return tInfo.get(t.id);
     };
@@ -4365,20 +4437,23 @@
       const tAv = t.av || {};
       const subjForbids = forbidBySubj.get(cd.subj) || [];
       const forbidPeriodSet = new Set(subjForbids.flatMap(r => (r.periods || []).map(Number)));
+      const isHeavySubj = Boolean(heavyHardRule && P >= 5 && isHeavySubjectKey(S, cd.subj));
+      const heavyLateP = Math.max(1, P - 2);
 
-      // Tüm (d, p) başlangıçları için kapalı/yasak/öğle analizi
+      // Tüm (d, p) başlangıçları için kapalı/yasak/öğle/sabah ana ders analizi
       for (let d = 0; d < D; d++) {
         let tBlockedThisDay = false;
         let cBlockedThisDay = false;
         for (let p = 0; p + b.len <= P; p++) {
-          let clsC = false, tC = false, fbC = false;
+          let clsC = false, tC = false, fbC = false, hvC = false;
           for (let k = 0; k < b.len; k++) {
             const skey = d + '-' + (p + k);
             if (clsClosedSet.has(skey)) clsC = true;
             if (tAv[skey] === 1) tC = true;
             if (forbidPeriodSet.has(p + k)) fbC = true;
+            if (isHeavySubj && (p + k) >= heavyLateP) hvC = true;
           }
-          const lunchC = Boolean(lunchRule && lunchAfter > 0 && b.len > 1 && p < lunchAfter && p + b.len > lunchAfter);
+          const lunchC = Boolean(lunchRule && clsHasLunchBreak(cls) && lunchAfter > 0 && b.len > 1 && p < lunchAfter && p + b.len > lunchAfter);
           if (!clsC && tC) tBlockedThisDay = true;
           if (clsC && !tC) cBlockedThisDay = true;
           if (!clsC && !tC && fbC) {
@@ -4387,6 +4462,7 @@
               ruleHits.forbid.get(fr.id).bids.add(bid);
             }
           }
+          if (!clsC && !tC && hvC) ruleHits.heavy_morning.add(bid);
           if (!clsC && !tC && lunchC) ruleHits.lunch.add(bid);
         }
         if (tBlockedThisDay) {
@@ -4429,6 +4505,15 @@
         } else if (w === 'diff') {
           ti.diffBlocks.add(bid);
           ruleHits.diff.add(bid);
+        } else if (w === 'tc_day') {
+          ti.tcDayBlocks.add(bid);
+          ruleHits.tc_day.add(bid);
+        } else if (w === 'tc_gap') {
+          ti.tcGapBlocks.add(bid);
+          ruleHits.tc_gap.add(bid);
+        } else if (w === 'tc_max_h') {
+          ti.tcMaxBlocks.add(bid);
+          ruleHits.tc_max_h.add(bid);
         } else if (w === 'lunch') {
           ruleHits.lunch.add(bid);
         } else if (w === 'pair') {
@@ -4826,7 +4911,65 @@
       });
     }
 
-    // 4d. Kural gevşetme önerileri (öğle arası, farklı gün, iki ders aynı gün, saat yasağı)
+    // 4d. Kural gevşetme / esnekleştirme önerileri (Zorunlu -> Yüksek Öncelik veya Sınır Artırma)
+    if (ruleHits.tc_max_h.size > 0 && tcMaxHardRule) {
+      const nextMax = Math.min(P, tcMaxHardLimit + 1);
+      other.push({
+        id: 'o_rule_tc_max_h',
+        severity: 'warn',
+        priority: 86,
+        title: `Bir Sınıfta Günlük Azami ${tcMaxHardLimit} Saat Kuralı (${ruleHits.tc_max_h.size} bloğu kısıtlıyor)`,
+        detail: `Zorunlu (Kesin) seviyedeki “Bir öğretmen bir sınıfa bir günde en fazla ${tcMaxHardLimit} saat derse girebilir” kuralı ${ruleHits.tc_max_h.size} bloğun aynı gündeki boş saatlere yerleşmesini engelliyor.`,
+        impact: `Kuralı “Yüksek Öncelik (Esnek)” yaparsanız çözücü mümkün olan her yerde ${tcMaxHardLimit} saati korur, yalnız mecburi kalan yerde esnetir.`,
+        actions: [
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap (Önerilen)', pri: true, data: { id: tcMaxHardRule.id, lvl: 'HIGH' } },
+          ...(nextMax > tcMaxHardLimit ? [{ act: 'increaseRuleMax', label: `Sınırı ${nextMax} Saat Yap`, data: { id: tcMaxHardRule.id, v: nextMax } }] : []),
+          { act: 'relaxRule', label: 'Kuralı Kapat', data: { id: tcMaxHardRule.id } }
+        ]
+      });
+    }
+    if (ruleHits.tc_day.size > 0 && tcDayHardRule) {
+      other.push({
+        id: 'o_rule_tc_day',
+        severity: 'warn',
+        priority: 85,
+        title: `Aynı Sınıfa Günde Tek Giriş Kuralı (${ruleHits.tc_day.size} blokta engel)`,
+        detail: 'Zorunlu (Kesin) seviyedeki “Aynı sınıfa günde tek giriş (farklı dersleri yay)” kuralı, öğretmenin aynı sınıftaki branş/seçmeli/rehberlik derslerinin aynı günde boş kalan saatlere konmasını engelliyor.',
+        impact: 'Yüksek Öncelik (Esnek) yapıldığında dersler yine farklı günlere yayılır, yalnızca sıkışan sınıflarda esnetilir.',
+        actions: [
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap (Önerilen)', pri: true, data: { id: tcDayHardRule.id, lvl: 'HIGH' } },
+          { act: 'relaxRule', label: 'Kuralı Kapat', data: { id: tcDayHardRule.id } }
+        ]
+      });
+    }
+    if (ruleHits.tc_gap.size > 0 && tcGapHardRule) {
+      other.push({
+        id: 'o_rule_tc_gap',
+        severity: 'warn',
+        priority: 84,
+        title: `Aynı Sınıfta İki Ayrı Ders Art Arda Gelmesin Kuralı (${ruleHits.tc_gap.size} blokta engel)`,
+        detail: 'Zorunlu (Kesin) seviyedeki “Aynı sınıfta iki ayrı ders art arda gelmesin” kuralı, öğretmenin aynı sınıftaki mevcut dersinin hemen yanındaki boş saati kullanmasını engelliyor.',
+        impact: 'Yüksek Öncelik (Esnek) yapıldığında araya boşluk koyma kuralı korunur, yalnızca başka yer yoksa izin verilir.',
+        actions: [
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap (Önerilen)', pri: true, data: { id: tcGapHardRule.id, lvl: 'HIGH' } },
+          { act: 'relaxRule', label: 'Kuralı Kapat', data: { id: tcGapHardRule.id } }
+        ]
+      });
+    }
+    if (ruleHits.heavy_morning.size > 0 && heavyHardRule) {
+      other.push({
+        id: 'o_rule_heavy',
+        severity: 'warn',
+        priority: 83,
+        title: `Ana Dersleri Sabah Önceliklendir Kuralı — Zorunlu (${ruleHits.heavy_morning.size} blokta engel)`,
+        detail: `Bu kural Zorunlu (Kesin) seçildiği için ana dersler son 2 ders saatine hiç konamıyor ve ${ruleHits.heavy_morning.size} blok açıkta kalıyor.`,
+        impact: 'Tercih veya Yüksek Öncelik seviyesine alındığında ana dersler yine sabah saatlerine önceliklendirilir ama açıkta kalmaz.',
+        actions: [
+          { act: 'softenRule', label: 'Tercih (Esnek) Seviyesine Al (Önerilen)', pri: true, data: { id: heavyHardRule.id, lvl: 'PREFERENCE' } },
+          { act: 'relaxRule', label: 'Kuralı Kapat', data: { id: heavyHardRule.id } }
+        ]
+      });
+    }
     if (ruleHits.lunch.size > 0 && lunchRule) {
       other.push({
         id: 'o_rule_lunch',
@@ -4834,9 +4977,10 @@
         priority: 81,
         title: `Öğle Arası Blok Kuralı (${ruleHits.lunch.size} bloğu kısıtlıyor)`,
         detail: `${lunchAfter}. ders sonrasındaki öğle arası nedeniyle çok saatli bloklar öğle öncesinden sonrasına geçemiyor.`,
-        impact: 'Kural geçici olarak kapatılırsa çok saatli bloklar için ekstra saatler açılır.',
+        impact: 'Yüksek Öncelik (Esnek) yapıldığında veya kapatıldığında çok saatli bloklar için ekstra saatler açılır.',
         actions: [
-          { act: 'relaxRule', label: 'Öğle Arası Kuralını Kapat', pri: true, data: { id: lunchRule.id } }
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap', pri: true, data: { id: lunchRule.id, lvl: 'HIGH' } },
+          { act: 'relaxRule', label: 'Öğle Arası Kuralını Kapat', data: { id: lunchRule.id } }
         ]
       });
     }
@@ -4847,8 +4991,9 @@
         priority: 79,
         title: `Aynı Ders Farklı Günlere Kuralı (${ruleHits.diff.size} blokta engel)`,
         detail: 'Bazı derslerin kalan blokları, öğretmenin veya sınıfın diğer günleri dolu olduğu için aynı güne konamadığından açıkta kaldı.',
-        impact: 'Kuralı geçici olarak esnetmek veya blok birleştirmek kalan dersleri yerleştirebilir.',
+        impact: 'Yüksek Öncelik (Esnek) yapmak veya blok birleştirmek kalan dersleri yerleştirebilir.',
         actions: [
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap', pri: true, data: { id: diffRule.id, lvl: 'HIGH' } },
           { act: 'relaxRule', label: 'Farklı Gün Kuralını Kapat', data: { id: diffRule.id } }
         ]
       });
@@ -4860,9 +5005,10 @@
         priority: 77,
         title: `Aynı Gün Olmasın Kuralı: ${SN(S, rule.a)} ↔ ${SN(S, rule.b)}`,
         detail: `Bu kural ${bids.size} yerleşmeyen bloğun aday günlerini kısıtlıyor.`,
-        impact: 'Kural kapatıldığında her iki ders aynı günde de yerleştirilebilir.',
+        impact: 'Yüksek Öncelik (Esnek) yapıldığında veya kapatıldığında her iki ders zorunlu hallerde aynı güne yerleşebilir.',
         actions: [
-          { act: 'relaxRule', label: 'Kuralı Devre Dışı Bırak', pri: true, data: { id: rule.id } }
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap', pri: true, data: { id: rule.id, lvl: 'HIGH' } },
+          { act: 'relaxRule', label: 'Kuralı Devre Dışı Bırak', data: { id: rule.id } }
         ]
       });
     }
@@ -4873,9 +5019,10 @@
         priority: 78,
         title: `Saat Yasağı Kuralı: ${SN(S, rule.a)} (${(rule.periods || []).map(x => (+x + 1) + '.').join(', ')} saatler)`,
         detail: `Saat yasağı ${bids.size} yerleşmeyen bloğun aday saatlerini daraltıyor.`,
-        impact: 'Saat yasağını kaldırmak bu ders için yasaklı saatleri yeniden açar.',
+        impact: 'Yüksek Öncelik (Esnek) yapmak veya kaldırmak bu ders için yasaklı saatleri yeniden açar.',
         actions: [
-          { act: 'relaxRule', label: 'Saat Yasağını Kaldır', pri: true, data: { id: rule.id } }
+          { act: 'softenRule', label: 'Yüksek Öncelik (Esnek) Yap', pri: true, data: { id: rule.id, lvl: 'HIGH' } },
+          { act: 'relaxRule', label: 'Saat Yasağını Kaldır', data: { id: rule.id } }
         ]
       });
     }
@@ -4983,6 +5130,31 @@
     const directFixes = [];
     const byBlock = {};
 
+    // Birden fazla yerleşmeyen blok için aynı boş slotun tekrar tekrar önerilmesini önleyen rezervasyon kümeleri
+    const claimedClassSlots = new Set();   // cid|d-p
+    const claimedTeacherSlots = new Set(); // tid|d-p
+    const claimedRoomSlots = new Set();    // rid|d-p
+
+    const isClaimedFor = (cid, tid, coTid, rid, d, p, len) => {
+      for (let k = 0; k < len; k++) {
+        const sk = `${d}-${p + k}`;
+        if (cid && claimedClassSlots.has(`${cid}|${sk}`)) return true;
+        if (tid && claimedTeacherSlots.has(`${tid}|${sk}`)) return true;
+        if (coTid && claimedTeacherSlots.has(`${coTid}|${sk}`)) return true;
+        if (rid && claimedRoomSlots.has(`${rid}|${sk}`)) return true;
+      }
+      return false;
+    };
+    const claimFor = (cid, tid, coTid, rid, d, p, len) => {
+      for (let k = 0; k < len; k++) {
+        const sk = `${d}-${p + k}`;
+        if (cid) claimedClassSlots.add(`${cid}|${sk}`);
+        if (tid) claimedTeacherSlots.add(`${tid}|${sk}`);
+        if (coTid) claimedTeacherSlots.add(`${coTid}|${sk}`);
+        if (rid) claimedRoomSlots.add(`${rid}|${sk}`);
+      }
+    };
+
     const countTeacherDayLoad = (tid, d) => {
       const tg = o.tG[tid] || {};
       let h = 0;
@@ -5015,18 +5187,47 @@
       }
       return used;
     };
+
+    // heavy_morning HARD modda sınıf bazlı kapasite uygunluğu
+    const heavyHardFitClasses = new Set();
+    if (heavyHardRule && P >= 5) {
+      const lateStartH = Math.max(1, P - 2);
+      for (const cObj of (S.classes || [])) {
+        const clSet = new Set(cObj.closed || []);
+        let capH = 0;
+        for (let di = 0; di < D; di++) for (let pi = 0; pi < lateStartH; pi++) if (!clSet.has(di + '-' + pi)) capH++;
+        const reqH = (S.cards || []).reduce((acc, cd2) => acc + (cd2.classId === cObj.id && isHeavySubjectKey(S, cd2.subj) ? (+cd2.hours || 0) : 0), 0);
+        if (reqH <= capH) heavyHardFitClasses.add(cObj.id);
+      }
+    }
+
     const canSlotRespectRules = (clsObj, tObj, cdObj, exclBid, d, p, len, opts = {}) => {
       if (p < 0 || p + len > P) return false;
       const cg = o.cG[clsObj.id] || {};
       const tg = tObj ? (o.tG[tObj.id] || {}) : {};
+      const coTid = (cdObj.coTeacherId && (!tObj || cdObj.coTeacherId !== tObj.id)) ? cdObj.coTeacherId : '';
+      const coT = coTid ? (S.teachers || []).find(x => x.id === coTid) : null;
+      const coTg = coT ? (o.tG[coT.id] || {}) : {};
+      const rid = cdObj.roomId || '';
+      const rmObj = rid ? (S.rooms || []).find(r => r.id === rid) : null;
+      const rmClosed = rmObj ? new Set(rmObj.closed || []) : null;
+      const rg = rid ? (o.rG[rid] || {}) : {};
+
       for (let k = 0; k < len; k++) {
         const key = d + '-' + (p + k);
-        if (cg[key] || (tObj && tg[key])) return false;
+        if (cg[key] && cg[key].id !== exclBid) return false;
+        if (tObj && tg[key] && tg[key].id !== exclBid) return false;
+        if (coT && ((coT.av || {})[key] === 1 || (coTg[key] && coTg[key].id !== exclBid))) return false;
+        if (rmObj && (rmClosed.has(key) || (rg[key] && rg[key].id !== exclBid))) return false;
       }
-      if (!opts.ignoreLunch && lunchRule && lunchAfter > 0 && len > 1 && p < lunchAfter && p + len > lunchAfter) return false;
+      if (!opts.ignoreLunch && lunchRule && clsHasLunchBreak(clsObj) && lunchAfter > 0 && len > 1 && p < lunchAfter && p + len > lunchAfter) return false;
       const fbSet = new Set((forbidBySubj.get(cdObj.subj) || []).flatMap(r => (r.periods || []).map(Number)));
       if (!opts.ignoreForbid) {
         for (let k = 0; k < len; k++) if (fbSet.has(p + k)) return false;
+      }
+      if (!opts.ignoreHeavy && heavyHardRule && P >= 5 && isHeavySubjectKey(S, cdObj.subj) && heavyHardFitClasses.has(clsObj.id)) {
+        const lateStartH = Math.max(1, P - 2);
+        for (let k = 0; k < len; k++) if (p + k >= lateStartH) return false;
       }
       if (!opts.ignorePair && hasPartnerOnDay(clsObj.id, cdObj.subj, d)) return false;
       const totalPieces = opts.totalPieces || parsePat(cdObj.pattern, cdObj.hours).length;
@@ -5034,53 +5235,140 @@
         const uDays = opts.usedDays || cardUsedDays(cdObj, exclBid);
         if (uDays.has(d)) return false;
       }
-      if (tObj) {
-        const dm = Math.max(1, Math.min(P, +tObj.dmax || P));
+      const checkTeacherLimits = (teacherObj, tGrid) => {
+        const dm = Math.max(1, Math.min(P, +teacherObj.dmax || P));
         const extraDayLoad = (opts.extraTeacherDayLoad && opts.extraTeacherDayLoad[d]) || 0;
-        if (!opts.ignoreDmax && countTeacherDayLoad(tObj.id, d) + extraDayLoad + len > dm) return false;
-        const cmx = +tObj.cmax || 0;
+        if (!opts.ignoreDmax && countTeacherDayLoad(teacherObj.id, d) + extraDayLoad + len > dm) return false;
+        const cmx = +teacherObj.cmax || 0;
         if (!opts.ignoreCmax && cmx > 0 && cmx < P) {
           let run = len;
-          for (let q = p - 1; q >= 0 && (tg[d + '-' + q] || (opts.extraTeacherSlots && opts.extraTeacherSlots.has(d + '-' + q))); q--) run++;
-          for (let q = p + len; q < P && (tg[d + '-' + q] || (opts.extraTeacherSlots && opts.extraTeacherSlots.has(d + '-' + q))); q++) run++;
+          for (let q = p - 1; q >= 0 && (tGrid[d + '-' + q] || (opts.extraTeacherSlots && opts.extraTeacherSlots.has(d + '-' + q))); q--) run++;
+          for (let q = p + len; q < P && (tGrid[d + '-' + q] || (opts.extraTeacherSlots && opts.extraTeacherSlots.has(d + '-' + q))); q++) run++;
           if (run > cmx) return false;
         }
         if (!opts.ignoreTcDay && tcDayHardRule) {
           let totTcBlk = 0;
           for (const cd2 of S.cards) {
-            if (cd2.classId === clsObj.id && (cd2.teacherId === tObj.id || cd2.coTeacherId === tObj.id)) {
+            if (cd2.classId === clsObj.id && (cd2.teacherId === teacherObj.id || cd2.coTeacherId === teacherObj.id)) {
               totTcBlk += parsePat(cd2.pattern, cd2.hours).length;
             }
           }
           const cap = Math.max(1, Math.ceil(totTcBlk / D));
           const seenBids = new Set();
           for (let q = 0; q < P; q++) {
-            const cell = tg[d + '-' + q];
+            const cell = tGrid[d + '-' + q];
             if (cell && cell.id !== exclBid && cell.card && cell.card.classId === clsObj.id) seenBids.add(cell.id);
           }
           if (seenBids.size >= cap) return false;
         }
         if (!opts.ignoreTcGap && tcGapHardRule) {
           if (p > 0) {
-            const pv = tg[d + '-' + (p - 1)];
+            const pv = tGrid[d + '-' + (p - 1)];
             if (pv && pv.id !== exclBid && pv.card && pv.card.classId === clsObj.id) return false;
           }
           if (p + len < P) {
-            const nx = tg[d + '-' + (p + len)];
+            const nx = tGrid[d + '-' + (p + len)];
             if (nx && nx.id !== exclBid && nx.card && nx.card.classId === clsObj.id) return false;
           }
         }
         if (!opts.ignoreTcMax && tcMaxHardLimit > 0) {
           let curClsDayH = (opts.extraTeacherClassDayLoad && opts.extraTeacherClassDayLoad[d]) || 0;
           for (let q = 0; q < P; q++) {
-            const cell = tg[d + '-' + q];
+            const cell = tGrid[d + '-' + q];
             if (cell && cell.id !== exclBid && cell.card && cell.card.classId === clsObj.id) curClsDayH++;
           }
           if (curClsDayH + len > tcMaxHardLimit) return false;
         }
-      }
+        return true;
+      };
+      if (tObj && !checkTeacherLimits(tObj, tg)) return false;
+      if (coT && !checkTeacherLimits(coT, coTg)) return false;
       return true;
     };
+
+    // 1 veya 2 engelleyen bloğu birlikte başka boş saatlere kaydırabilen doğrulanmış Kempe/zincir simülatörü
+    const findMultiBlockerSwap = (i, b, cls, t, coTid, rid, allowLocked) => {
+      const cg = o.cG[cls.id] || {};
+      const tg = o.tG[t.id] || {};
+      const coTg = coTid ? (o.tG[coTid] || {}) : {};
+      const rg = rid ? (o.rG[rid] || {}) : {};
+
+      // Önce daha önce rezerve edilmemiş (çakışmasız) slotları dene, yoksa tüm adayları dene
+      const candsOrdered = [...(c.cands[i] || [])].sort((sa, sb) => {
+        const ca = isClaimedFor(cls.id, t.id, coTid, rid, (sa / P) | 0, sa % P, b.len) ? 1 : 0;
+        const cb = isClaimedFor(cls.id, t.id, coTid, rid, (sb / P) | 0, sb % P, b.len) ? 1 : 0;
+        return ca - cb || sa - sb;
+      });
+
+      for (const s1 of candsOrdered) {
+        const d1 = (s1 / P) | 0, p1 = s1 % P;
+        const blockerSet = new Set();
+        for (let k = 0; k < b.len; k++) {
+          const key = d1 + '-' + (p1 + k);
+          if (cg[key]) blockerSet.add(cg[key].i);
+          if (tg[key]) blockerSet.add(tg[key].i);
+          if (coTid && coTg[key]) blockerSet.add(coTg[key].i);
+          if (rid && rg[key]) blockerSet.add(rg[key].i);
+        }
+        if (blockerSet.size < 1 || blockerSet.size > 2) continue;
+        const js = [...blockerSet];
+        let anyLocked = false;
+        let okBlockers = true;
+        for (const j of js) {
+          const obid = m.bid[j];
+          const opl = S.place[obid];
+          if (!opl || c.pos[j] < 0) { okBlockers = false; break; }
+          if (opl.lock) {
+            anyLocked = true;
+            if (!allowLocked) { okBlockers = false; break; }
+          }
+        }
+        if (!okBlockers) continue;
+        if (allowLocked && !anyLocked) continue;
+
+        const prevPositions = js.map(j => [j, c.pos[j]]);
+        for (const [j] of prevPositions) c.unplace(j);
+
+        let movePlan = null;
+        if (c.valid(i, s1)) {
+          c.place(i, s1);
+          if (js.length === 1) {
+            const j0 = js[0], prev0 = prevPositions[0][1];
+            for (const s2 of (c.cands[j0] || [])) {
+              if (s2 !== prev0 && c.valid(j0, s2)) {
+                movePlan = [{ j: j0, toS: s2 }];
+                break;
+              }
+            }
+          } else {
+            const [j0, j1] = js;
+            const prev0 = prevPositions[0][1], prev1 = prevPositions[1][1];
+            for (const s2a of (c.cands[j0] || [])) {
+              if (s2a === prev0 || !c.valid(j0, s2a)) continue;
+              c.place(j0, s2a);
+              let foundB = -1;
+              for (const s2b of (c.cands[j1] || [])) {
+                if (s2b !== prev1 && c.valid(j1, s2b)) { foundB = s2b; break; }
+              }
+              c.unplace(j0);
+              if (foundB >= 0) {
+                movePlan = [{ j: j0, toS: s2a }, { j: j1, toS: foundB }];
+                break;
+              }
+            }
+          }
+          c.unplace(i);
+        }
+        for (const [j, ps] of prevPositions) c.place(j, ps);
+
+        if (movePlan) {
+          return { d1, p1, movePlan, anyLocked };
+        }
+      }
+      return null;
+    };
+
+    const splitHandledCards = new Set();
 
     for (const i of o.un) {
       const bid = m.bid[i];
@@ -5090,6 +5378,8 @@
       const cls = S.classes[b.c];
       const t = b.t >= 0 ? S.teachers[b.t] : null;
       if (!cls) continue;
+      const coTid = (cd.coTeacherId && cd.coTeacherId !== cd.teacherId) ? cd.coTeacherId : '';
+      const rid = cd.roomId || '';
       const subjName = SN(S, cd.subj);
       const partsAll = parsePat(cd.pattern, cd.hours);
       const clsClosedSet = new Set(cls.closed || []);
@@ -5107,6 +5397,7 @@
         }).sort((a, b2) => (L[a.id] || 0) - (L[b2.id] || 0));
 
         let bestPair = null;
+        let fallbackPair = null;
         for (const cand of eligibles) {
           const cAv = cand.av || {};
           for (let d = 0; d < D && !bestPair; d++) {
@@ -5117,16 +5408,22 @@
                 if (clsClosedSet.has(key) || cAv[key] === 1) { openOk = false; break; }
               }
               if (openOk && canSlotRespectRules(cls, cand, cd, bid, d, p, b.len)) {
-                bestPair = { cand, d, p };
-                break;
+                if (!isClaimedFor(cls.id, cand.id, coTid, rid, d, p, b.len)) {
+                  bestPair = { cand, d, p };
+                  break;
+                } else if (!fallbackPair) {
+                  fallbackPair = { cand, d, p };
+                }
               }
             }
           }
           if (bestPair) break;
         }
+        if (!bestPair && fallbackPair) bestPair = fallbackPair;
 
         if (bestPair && partsAll.length === 1) {
           const { cand, d, p } = bestPair;
+          claimFor(cls.id, cand.id, coTid, rid, d, p, b.len);
           fix = {
             id: 'df_assign_place_' + bid,
             blockId: bid,
@@ -5144,6 +5441,7 @@
           };
         } else if (eligibles.length > 0) {
           const cand = bestPair ? bestPair.cand : eligibles[0];
+          if (bestPair) claimFor(cls.id, cand.id, coTid, rid, bestPair.d, bestPair.p, b.len);
           fix = {
             id: 'df_assign_' + bid,
             blockId: bid,
@@ -5178,148 +5476,172 @@
         }
       }
 
-      // DURUM 1: Doğrudan çakışmasız boş saat zaten hazır
+      // DURUM 1: Doğrudan çakışmasız boş saat zaten hazır (önce diğer önerilerle çakışmayan boş slotları seç)
       if (!fix && t) {
+        let chosenS = -1;
+        let fallbackS = -1;
         for (const s of (c.cands[i] || [])) {
-          if (c.valid(i, s)) {
-            const d = (s / P) | 0, p = s % P;
-            fix = {
-              id: 'df_direct_' + bid,
-              blockId: bid,
-              guaranteed: true,
-              severity: 'ok',
-              priority: 100,
-              address: `7. Dağıtım ve Program → ${cls.name} Tablosu → ${fmtSpan(d, p, b.len)}`,
-              title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Hazır Boş Yer Var`,
-              detail: `Hem ${cls.name} sınıfı hem ${t.name} öğretmeni ${fmtSpan(d, p, b.len)} saatinde tamamen boş ve tüm kurallara uygun.`,
-              impact: `KESİN ÇÖZÜM: Hiçbir kapalı saati veya kuralı değiştirmeden ${fmtSpan(d, p, b.len)} saatine anında yerleşir.`,
-              actions: [
-                { act: 'placeSingleDirect', label: `✓ ${fmtSpan(d, p, b.len)}'e Hemen Yerleştir`, pri: true, data: { id: bid, d, p } },
-                { act: 'pick', label: 'Tabloda Göster →', data: { id: bid } }
-              ]
-            };
-            break;
-          }
-        }
-      }
-
-      // DURUM 2: 1-Adımlı Kempe / Kaydırma ile Sıfır Kısıt Değişiklikli Kesin Çözüm
-      if (!fix && t) {
-        const cg = o.cG[cls.id] || {};
-        const tg = o.tG[t.id] || {};
-        for (const s1 of (c.cands[i] || [])) {
-          const d1 = (s1 / P) | 0, p1 = s1 % P;
-          const blockers = new Set();
-          for (let k = 0; k < b.len; k++) {
-            const key = d1 + '-' + (p1 + k);
-            if (cg[key]) blockers.add(cg[key].i);
-            if (tg[key]) blockers.add(tg[key].i);
-          }
-          if (blockers.size !== 1) continue;
-          const j = [...blockers][0];
-          const otherBid = m.bid[j];
-          const otherPl = S.place[otherBid];
-          if (!otherPl || otherPl.lock || c.pos[j] < 0) continue;
-          const prevS = c.pos[j];
-          c.unplace(j);
-          let foundS2 = -1;
-          if (c.valid(i, s1)) {
-            c.place(i, s1);
-            for (const s2 of (c.cands[j] || [])) {
-              if (s2 !== prevS && c.valid(j, s2)) { foundS2 = s2; break; }
+          const d = (s / P) | 0, p = s % P;
+          if (c.valid(i, s) && canSlotRespectRules(cls, t, cd, bid, d, p, b.len)) {
+            if (!isClaimedFor(cls.id, t.id, coTid, rid, d, p, b.len)) {
+              chosenS = s;
+              break;
+            } else if (fallbackS < 0) {
+              fallbackS = s;
             }
-            c.unplace(i);
           }
-          c.place(j, prevS);
-          if (foundS2 >= 0) {
-            const d2 = (foundS2 / P) | 0, p2 = foundS2 % P;
-            const otherB = m.blocks[j];
-            const otherCd = cm.get(otherBid.split(':')[0]);
-            const otherCls = S.classes[otherB.c];
-            const otherT = otherB.t >= 0 ? S.teachers[otherB.t] : null;
-            const otherLbl = `${otherCls ? otherCls.name : ''} ${otherCd ? SN(S, otherCd.subj) : otherBid}`;
-            fix = {
-              id: 'df_swap_' + bid,
-              blockId: bid,
-              guaranteed: true,
-              severity: 'ok',
-              priority: 99,
-              address: `7. Dağıtım ve Program → ${otherLbl} (${fmtSpan(otherPl.d, otherPl.p, otherB.len)} → ${fmtSpan(d2, p2, otherB.len)})`,
-              title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — 1 Ders Kaydırarak Kesin Çözüm`,
-              detail: `${fmtSpan(d1, p1, b.len)} saatinde yalnızca ${otherLbl}${otherT ? ' (' + otherT.name + ')' : ''} dersi bulunuyor ve o ders ${fmtSpan(d2, p2, otherB.len)} boş saatine hiçbir kuralı bozmadan kayabiliyor.`,
-              impact: `KESİN ÇÖZÜM (Kapalı saat açmadan): ${otherLbl} → ${fmtSpan(d2, p2, otherB.len)} kaydırılır, ${cls.name} ${subjName} → ${fmtSpan(d1, p1, b.len)} yerleşir.`,
-              actions: [
-                { act: 'exactSwapAndPlace', label: `✓ Kaydır ve ${fmtSpan(d1, p1, b.len)}'e Yerleştir`, pri: true, data: { bid, d1, p1, moveBid: otherBid, d2, p2 } },
-                { act: 'pick', label: 'Tabloda Göster →', data: { id: otherBid } }
-              ]
-            };
-            break;
-          }
+        }
+        if (chosenS < 0) chosenS = fallbackS;
+        if (chosenS >= 0) {
+          const d = (chosenS / P) | 0, p = chosenS % P;
+          claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
+          fix = {
+            id: 'df_direct_' + bid,
+            blockId: bid,
+            guaranteed: true,
+            severity: 'ok',
+            priority: 100,
+            address: `7. Dağıtım ve Program → ${cls.name} Tablosu → ${fmtSpan(d, p, b.len)}`,
+            title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Hazır Boş Yer Var`,
+            detail: `Hem ${cls.name} sınıfı hem ${t.name} öğretmeni ${fmtSpan(d, p, b.len)} saatinde tamamen boş ve tüm kurallara uygun.`,
+            impact: `KESİN ÇÖZÜM: Hiçbir kapalı saati veya kuralı değiştirmeden ${fmtSpan(d, p, b.len)} saatine anında yerleşir.`,
+            actions: [
+              { act: 'placeSingleDirect', label: `✓ ${fmtSpan(d, p, b.len)}'e Hemen Yerleştir`, pri: true, data: { id: bid, d, p } },
+              { act: 'pick', label: 'Tabloda Göster →', data: { id: bid } }
+            ]
+          };
         }
       }
 
-      // DURUM 3: Nokta Atışı Blok Bölme (2 -> 1+1 veya 3 -> 2+1) ile Mevcut Boş Saatlere Kesin Çözüm
-      if (!fix && t && b.len >= 2) {
-        const subPieces = b.len === 2 ? [1, 1] : b.len === 3 ? [2, 1] : [Math.ceil(b.len / 2), Math.floor(b.len / 2)];
-        const idxInPat = partsAll.indexOf(b.len);
-        if (idxInPat >= 0) {
-          const nextParts = [...partsAll.slice(0, idxInPat), ...subPieces, ...partsAll.slice(idxInPat + 1)].sort((a, b2) => b2 - a);
-          const nextPat = nextParts.join('+');
-          // Yalnızca bu kartın tek yerleşmeyen bloğu buysa mevcut yerleşmiş diğer parçaları koruyarak kalan parçaları boş saatlere doğrula
-          const otherUnplacedOnSameCard = o.un.some(uIdx => uIdx !== i && m.bid[uIdx].split(':')[0] === cd.id);
-          if (!otherUnplacedOnSameCard && nextPat !== cd.pattern) {
-            const tAv = t.av || {};
-            const uDays = new Set(cardUsedDays(cd, bid));
-            const extraLoad = {};
-            const extraSlots = new Set();
-            const pickedSlots = [];
-            for (const plen of subPieces) {
-              let found = null;
-              for (let d = 0; d < D && !found; d++) {
-                for (let p = 0; p + plen <= P; p++) {
-                  let openOk = true;
-                  for (let k = 0; k < plen; k++) {
-                    const key = d + '-' + (p + k);
-                    if (clsClosedSet.has(key) || tAv[key] === 1 || extraSlots.has(key)) { openOk = false; break; }
-                  }
-                  if (!openOk) continue;
-                  if (canSlotRespectRules(cls, t, cd, bid, d, p, plen, {
-                    usedDays: uDays,
-                    totalPieces: nextParts.length,
-                    extraTeacherDayLoad: extraLoad,
-                    extraTeacherClassDayLoad: extraLoad,
-                    extraTeacherSlots: extraSlots
-                  })) {
-                    found = { d, p, len: plen };
+      // DURUM 2: 1 veya 2 Engelleyen Dersi Kaydırarak Sıfır Kısıt Değişiklikli Kesin Çözüm (2 saatlik bloklarda çift engel dahil!)
+      if (!fix && t) {
+        const sw = findMultiBlockerSwap(i, b, cls, t, coTid, rid, false);
+        if (sw) {
+          const { d1, p1, movePlan } = sw;
+          const moveDescs = [];
+          const moveTokens = [];
+          for (const mp of movePlan) {
+            const obid = m.bid[mp.j];
+            const opl = S.place[obid];
+            const ob = m.blocks[mp.j];
+            const ocd = cm.get(obid.split(':')[0]);
+            const ocls = S.classes[ob.c];
+            const ot = ob.t >= 0 ? S.teachers[ob.t] : null;
+            const d2 = (mp.toS / P) | 0, p2 = mp.toS % P;
+            const olbl = `${ocls ? ocls.name : ''} ${ocd ? SN(S, ocd.subj) : obid}`;
+            moveDescs.push({ obid, olbl, ot, fromSpan: fmtSpan(opl.d, opl.p, ob.len), toSpan: fmtSpan(d2, p2, ob.len), d2, p2, len: ob.len });
+            moveTokens.push(`${obid}@${d2}@${p2}`);
+          }
+          claimFor(cls.id, t.id, coTid, rid, d1, p1, b.len);
+          const firstM = moveDescs[0];
+          const addrTxt = moveDescs.map(x => `${x.olbl} (${x.fromSpan} → ${x.toSpan})`).join(' & ');
+          const moveSummary = moveDescs.map(x => `${x.olbl} → ${x.toSpan}`).join(', ');
+          fix = {
+            id: 'df_swap_' + bid,
+            blockId: bid,
+            guaranteed: true,
+            severity: 'ok',
+            priority: moveDescs.length === 1 ? 99 : 98.5,
+            address: `7. Dağıtım ve Program → ${addrTxt}`,
+            title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — ${moveDescs.length} Ders Kaydırarak Kesin Çözüm`,
+            detail: `${fmtSpan(d1, p1, b.len)} saatinde bulunan ${moveDescs.map(x => x.olbl + (x.ot ? ' (' + x.ot.name + ')' : '')).join(' ve ')} hiçbir kuralı bozmadan boş saatlere (${moveSummary}) kayabiliyor.`,
+            impact: `KESİN ÇÖZÜM (Kapalı saat açmadan): ${moveSummary} kaydırılır, ${cls.name} ${subjName} → ${fmtSpan(d1, p1, b.len)} yerleşir.`,
+            actions: [
+              {
+                act: 'exactSwapAndPlace',
+                label: `✓ ${moveDescs.length > 1 ? moveDescs.length + ' Dersi Kaydır' : 'Kaydır'} ve ${fmtSpan(d1, p1, b.len)}'e Yerleştir`,
+                pri: true,
+                data: { bid, d1, p1, moveBid: firstM.obid, d2: firstM.d2, p2: firstM.p2, moves: moveTokens.join(',') }
+              },
+              { act: 'pick', label: 'Tabloda Göster →', data: { id: firstM.obid } }
+            ]
+          };
+        }
+      }
+
+      // DURUM 3: Nokta Atışı Blok Bölme (2 -> 1+1, 2+2 -> 1+1+1+1 veya 3 -> 2+1) ile Mevcut Boş Saatlere Kesin Çözüm
+      if (!fix && t && b.len >= 2 && !splitHandledCards.has(cd.id)) {
+        const unplacedBlocksOfCard = o.un
+          .map(uIdx => ({ uIdx, ubid: m.bid[uIdx], ub: m.blocks[uIdx] }))
+          .filter(x => x.ubid.split(':')[0] === cd.id);
+        const keptParts = [];
+        for (let k = 0; k < partsAll.length; k++) {
+          const bk = cd.id + ':' + k;
+          if (S.place[bk]) keptParts.push(partsAll[k]);
+        }
+        const splitPieces = [];
+        for (const ubObj of unplacedBlocksOfCard) {
+          const ul = ubObj.ub.len;
+          if (ul <= 1) splitPieces.push(1);
+          else if (ul === 2) splitPieces.push(1, 1);
+          else if (ul === 3) splitPieces.push(2, 1);
+          else { splitPieces.push(Math.ceil(ul / 2), Math.floor(ul / 2)); }
+        }
+        const nextParts = [...keptParts, ...splitPieces].sort((a, b2) => b2 - a);
+        const nextPat = nextParts.join('+');
+        if (nextPat !== cd.pattern && patSum(nextPat) === +cd.hours) {
+          const tAv = t.av || {};
+          const uDays = new Set();
+          for (let k = 0; k < partsAll.length; k++) {
+            const bk = cd.id + ':' + k;
+            if (S.place[bk]) uDays.add(S.place[bk].d);
+          }
+          const extraLoad = {};
+          const extraSlots = new Set();
+          const pickedSlots = [];
+          const sortedToPlace = splitPieces.slice().sort((a, b2) => b2 - a);
+          for (const plen of sortedToPlace) {
+            let found = null;
+            for (let d = 0; d < D && !found; d++) {
+              for (let p = 0; p + plen <= P; p++) {
+                let openOk = true;
+                for (let k = 0; k < plen; k++) {
+                  const key = d + '-' + (p + k);
+                  if (clsClosedSet.has(key) || tAv[key] === 1 || extraSlots.has(key) || isClaimedFor(cls.id, t.id, coTid, rid, d, p + k, 1)) {
+                    openOk = false;
                     break;
                   }
                 }
+                if (!openOk) continue;
+                if (canSlotRespectRules(cls, t, cd, bid, d, p, plen, {
+                  usedDays: uDays,
+                  totalPieces: nextParts.length,
+                  extraTeacherDayLoad: extraLoad,
+                  extraTeacherClassDayLoad: extraLoad,
+                  extraTeacherSlots: extraSlots
+                })) {
+                  found = { d, p, len: plen };
+                  break;
+                }
               }
-              if (!found) break;
-              pickedSlots.push(found);
-              uDays.add(found.d);
-              extraLoad[found.d] = (extraLoad[found.d] || 0) + plen;
-              for (let k = 0; k < plen; k++) extraSlots.add(found.d + '-' + (found.p + k));
             }
-            if (pickedSlots.length === subPieces.length) {
-              const slotsDesc = pickedSlots.map(s => fmtSpan(s.d, s.p, s.len)).join(' + ');
-              const slotsCode = pickedSlots.map(s => `${s.d}:${s.p}:${s.len}`).join(',');
-              fix = {
-                id: 'df_split_' + bid,
-                blockId: bid,
-                guaranteed: true,
-                severity: 'ok',
-                priority: 98,
-                address: `5. Ders Görevlendirmeleri → ${cls.name} → ${subjName} → Blok Düzeni (${cd.pattern} → ${nextPat})`,
-                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Blok Bölme ile Kesin Çözüm`,
-                detail: `${b.len} saat üst üste boşluk yok; ancak blok ${nextPat} yapıldığında ${slotsDesc} saatleri hem sınıfta hem öğretmende boş ve kurallara tam uygun.`,
-                impact: `KESİN ÇÖZÜM (Kapalı saat açmadan): Blok ${nextPat} yapılır ve parçalar anında ${slotsDesc} saatlerine yerleştirilir.`,
-                actions: [
-                  { act: 'exactSplitAndPlace', label: `✓ Bloğu ${nextPat} Yap & Yerleştir (${slotsDesc})`, pri: true, data: { cid: cd.id, origBid: bid, pat: nextPat, slots: slotsCode } },
-                  { act: 'goCls', label: 'Adrese Git →', data: { id: cls.id } }
-                ]
-              };
-            }
+            if (!found) break;
+            pickedSlots.push(found);
+            uDays.add(found.d);
+            extraLoad[found.d] = (extraLoad[found.d] || 0) + plen;
+            for (let k = 0; k < plen; k++) extraSlots.add(found.d + '-' + (found.p + k));
+          }
+          if (pickedSlots.length === sortedToPlace.length) {
+            splitHandledCards.add(cd.id);
+            for (const ps of pickedSlots) claimFor(cls.id, t.id, coTid, rid, ps.d, ps.p, ps.len);
+            const slotsDesc = pickedSlots.map(s => fmtSpan(s.d, s.p, s.len)).join(' + ');
+            const slotsCode = pickedSlots.map(s => `${s.d}:${s.p}:${s.len}`).join(',');
+            const exclBidsCode = unplacedBlocksOfCard.map(x => x.ubid).join(',');
+            fix = {
+              id: 'df_split_' + bid,
+              blockId: bid,
+              guaranteed: true,
+              severity: 'ok',
+              priority: 98,
+              address: `5. Ders Görevlendirmeleri → ${cls.name} → ${subjName} → Blok Düzeni (${cd.pattern} → ${nextPat})`,
+              title: `${cls.name} · ${subjName} (${unplacedBlocksOfCard.length > 1 ? cd.hours + ' sa' : b.len + ' sa'} · ${t.name}) — Blok Bölme ile Kesin Çözüm`,
+              detail: `${b.len} saat üst üste boşluk yok; ancak blok düzeni ${nextPat} yapıldığında ${slotsDesc} saatleri hem sınıfta hem öğretmende boş ve kurallara tam uygun.`,
+              impact: `KESİN ÇÖZÜM (Kapalı saat açmadan): Blok ${nextPat} yapılır ve tüm parçalar anında ${slotsDesc} saatlerine yerleştirilir.`,
+              actions: [
+                { act: 'exactSplitAndPlace', label: `✓ Bloğu ${nextPat} Yap & Yerleştir (${slotsDesc})`, pri: true, data: { cid: cd.id, origBid: exclBidsCode, pat: nextPat, slots: slotsCode } },
+                { act: 'goCls', label: 'Adrese Git →', data: { id: cls.id } }
+              ]
+            };
           }
         }
       }
@@ -5339,14 +5661,16 @@
               if (clsClosedSet.has(key)) cClosed.push(key);
             }
             if (!tClosed.length && !cClosed.length) continue;
-            const cost = cClosed.length * 4 + tClosed.length;
+            const claimedPen = isClaimedFor(cls.id, t.id, coTid, rid, d, p, b.len) ? 50 : 0;
+            const cost = cClosed.length * 4 + tClosed.length + claimedPen;
             if (!bestOpen || cost < bestOpen.cost) {
               bestOpen = { d, p, tClosed, cClosed, cost };
             }
           }
         }
-        if (bestOpen) {
+        if (bestOpen && bestOpen.cost < 50) {
           const { d, p, tClosed, cClosed } = bestOpen;
+          claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
           const span = fmtSpan(d, p, b.len);
           const addr = tClosed.length && !cClosed.length
             ? `3. Öğretmenler ve Müsaitlik → ${t.name} → Müsaitlik Çarşafı → ${span}`
@@ -5375,7 +5699,7 @@
         }
       }
 
-      // DURUM 5: Kural / Sınır Esnetme (dmax, cmax, diff), Kilitli Ders Kaydırma veya Uygun Boş Öğretmene Devir
+      // DURUM 5: Kural / Sınır Esnetme (dmax, cmax, tc_max_h, tc_day, tc_gap, lunch, heavy_morning, forbid, pair, diff) ile Kesin Çözüm
       if (!fix && t) {
         const tAv = t.av || {};
         for (let d = 0; d < D && !fix; d++) {
@@ -5385,10 +5709,13 @@
               const key = d + '-' + (p + k);
               if (clsClosedSet.has(key) || tAv[key] === 1) { openOk = false; break; }
             }
-            if (!openOk) continue;
+            if (!openOk || isClaimedFor(cls.id, t.id, coTid, rid, d, p, b.len)) continue;
+            if (canSlotRespectRules(cls, t, cd, bid, d, p, b.len)) continue;
             const span = fmtSpan(d, p, b.len);
-            if (canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreDmax: true }) && !canSlotRespectRules(cls, t, cd, bid, d, p, b.len)) {
+
+            if (canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreDmax: true })) {
               const nextDm = Math.min(P, countTeacherDayLoad(t.id, d) + b.len);
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
               fix = {
                 id: 'df_dmax_' + bid,
                 blockId: bid,
@@ -5406,7 +5733,8 @@
               };
               break;
             }
-            if (canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreCmax: true }) && !canSlotRespectRules(cls, t, cd, bid, d, p, b.len)) {
+            if (canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreCmax: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
               fix = {
                 id: 'df_cmax_' + bid,
                 blockId: bid,
@@ -5414,7 +5742,7 @@
                 severity: 'warn',
                 priority: 90,
                 address: `3. Öğretmenler ve Müsaitlik → ${t.name} → Profil → En Fazla Ardışık Ders (${t.cmax} → 0)`,
-                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Ardışık Sınırı Kaldırıp ${span}'e Yerleştir`,
+                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Ardışık Sınırı Esnetip ${span}'e Yerleştir`,
                 detail: `${span} saati hem sınıfta hem öğretmende açık ve boş; yalnızca öğretmenin üst üste en fazla ${t.cmax} ardışık ders sınırı engelliyor.`,
                 impact: `KESİN ÇÖZÜM: ${t.name} ardışık sınırı esnetilir ve ders anında ${span} saatine yerleştirilir.`,
                 actions: [
@@ -5424,7 +5752,103 @@
               };
               break;
             }
-            if (diffRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreDiff: true }) && !canSlotRespectRules(cls, t, cd, bid, d, p, b.len)) {
+            if (tcMaxHardRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreTcMax: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
+              fix = {
+                id: 'df_tcmax_' + bid,
+                blockId: bid,
+                guaranteed: true,
+                severity: 'warn',
+                priority: 90.5,
+                address: `6. Kural ve Kısıt Yönetimi → Bir Öğretmenin Bir Sınıfta Günlük Azami Ders Saati (${tcMaxHardLimit} sa)`,
+                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Günlük Sınıf Saat Sınırı Esnetilerek ${span}'e Yerleşir`,
+                detail: `${span} saati hem ${cls.name} hem ${t.name} için boş; ancak ${t.name} bu sınıfta ${GUN[d]} günü başka derse de girdiği için Zorunlu “en fazla ${tcMaxHardLimit} saat” kuralına takılıyor.`,
+                impact: `KESİN ÇÖZÜM: Kural “Yüksek Öncelik (Esnek)” seviyesine alınır ve ders anında ${span} saatine yerleştirilir.`,
+                actions: [
+                  { act: 'exactRelaxAndPlace', label: `✓ Esnek (Yüksek Öncelik) Yap & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'soften_rule', ruleId: tcMaxHardRule.id, d, p } },
+                  { act: 'goFix', label: 'Kurallara Git →', data: { go: 'constraints', id: '' } }
+                ]
+              };
+              break;
+            }
+            if (tcDayHardRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreTcDay: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
+              fix = {
+                id: 'df_tcday_' + bid,
+                blockId: bid,
+                guaranteed: true,
+                severity: 'warn',
+                priority: 90.2,
+                address: `6. Kural ve Kısıt Yönetimi → Aynı Sınıfa Günde Tek Giriş Kuralı`,
+                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Aynı Sınıfa Tek Giriş Kuralı Esnetilerek ${span}'e Yerleşir`,
+                detail: `${span} saati hem sınıfta hem öğretmende boş; ancak ${t.name} ${GUN[d]} günü ${cls.name} sınıfına başka bir dersle de girdiği için Zorunlu tek giriş kuralı engelliyor.`,
+                impact: `KESİN ÇÖZÜM: Kural “Yüksek Öncelik (Esnek)” yapılır ve ders anında ${span} saatine yerleştirilir.`,
+                actions: [
+                  { act: 'exactRelaxAndPlace', label: `✓ Esnek (Yüksek Öncelik) Yap & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'soften_rule', ruleId: tcDayHardRule.id, d, p } },
+                  { act: 'goFix', label: 'Kurallara Git →', data: { go: 'constraints', id: '' } }
+                ]
+              };
+              break;
+            }
+            if (tcGapHardRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreTcGap: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
+              fix = {
+                id: 'df_tcgap_' + bid,
+                blockId: bid,
+                guaranteed: true,
+                severity: 'warn',
+                priority: 90.1,
+                address: `6. Kural ve Kısıt Yönetimi → Aynı Sınıfta İki Ayrı Ders Art Arda Gelmesin`,
+                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Art Arda Ders Kuralı Esnetilerek ${span}'e Yerleşir`,
+                detail: `${span} saati boş; yalnızca ${t.name} öğretmeninin ${cls.name} sınıfındaki diğer dersine komşu olduğu için Zorunlu ara boşluk kuralına takılıyor.`,
+                impact: `KESİN ÇÖZÜM: Kural “Yüksek Öncelik (Esnek)” yapılır ve ders anında ${span} saatine yerleştirilir.`,
+                actions: [
+                  { act: 'exactRelaxAndPlace', label: `✓ Esnek (Yüksek Öncelik) Yap & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'soften_rule', ruleId: tcGapHardRule.id, d, p } },
+                  { act: 'goFix', label: 'Kurallara Git →', data: { go: 'constraints', id: '' } }
+                ]
+              };
+              break;
+            }
+            if (lunchRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreLunch: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
+              fix = {
+                id: 'df_lunch_' + bid,
+                blockId: bid,
+                guaranteed: true,
+                severity: 'warn',
+                priority: 89.8,
+                address: `6. Kural ve Kısıt Yönetimi → Öğle Arası Blok Koruması`,
+                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Öğle Arası Kuralı Esnetilerek ${span}'e Yerleşir`,
+                detail: `${span} saati hem ${cls.name} hem ${t.name} için boş; yalnızca Zorunlu öğle arası blok korumasına takılıyor.`,
+                impact: `KESİN ÇÖZÜM: Öğle arası kuralı “Yüksek Öncelik (Esnek)” yapılır ve ders anında ${span} saatine yerleştirilir.`,
+                actions: [
+                  { act: 'exactRelaxAndPlace', label: `✓ Esnek Yap & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'soften_rule', ruleId: lunchRule.id, d, p } },
+                  { act: 'goFix', label: 'Kurallara Git →', data: { go: 'constraints', id: '' } }
+                ]
+              };
+              break;
+            }
+            if (heavyHardRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreHeavy: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
+              fix = {
+                id: 'df_heavy_' + bid,
+                blockId: bid,
+                guaranteed: true,
+                severity: 'warn',
+                priority: 89.6,
+                address: `6. Kural ve Kısıt Yönetimi → Ana Dersleri Sabah ve Öğle Öncesine Önceliklendir`,
+                title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Sabah Öncelik Kuralı Esnetilerek ${span}'e Yerleşir`,
+                detail: `${span} saati boş; yalnızca “Ana dersleri sabah önceliklendir” kuralı Zorunlu seçildiği için son saatlere konamıyor.`,
+                impact: `KESİN ÇÖZÜM: Kural “Tercih (Esnek)” seviyesine alınır ve ders anında ${span} saatine yerleştirilir.`,
+                actions: [
+                  { act: 'exactRelaxAndPlace', label: `✓ Tercih Seviyesine Al & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'soften_rule', ruleId: heavyHardRule.id, d, p } },
+                  { act: 'goFix', label: 'Kurallara Git →', data: { go: 'constraints', id: '' } }
+                ]
+              };
+              break;
+            }
+            if (diffRule && canSlotRespectRules(cls, t, cd, bid, d, p, b.len, { ignoreDiff: true })) {
+              claimFor(cls.id, t.id, coTid, rid, d, p, b.len);
               fix = {
                 id: 'df_diff_' + bid,
                 blockId: bid,
@@ -5434,9 +5858,9 @@
                 address: `6. Kural ve Kısıt Yönetimi → Aynı Ders Farklı Günlere Kuralı (${cls.name} ${subjName} · ${span})`,
                 title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Farklı Gün Kuralı Esnetilerek ${span}'e Yerleşir`,
                 detail: `${span} saati hem ${cls.name} hem ${t.name} için boş; ancak bu dersin başka bir bloğu da ${GUN[d]} gününde olduğu için “Aynı ders farklı günlere” kuralına takılıyor.`,
-                impact: `KESİN ÇÖZÜM: Farklı gün kuralı kapatılır ve ders anında ${span} saatine yerleştirilir.`,
+                impact: `KESİN ÇÖZÜM: Farklı gün kuralı “Yüksek Öncelik (Esnek)” yapılır ve ders anında ${span} saatine yerleştirilir.`,
                 actions: [
-                  { act: 'exactRelaxAndPlace', label: `✓ Kuralı Esnet & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'diff', ruleId: diffRule.id, d, p } },
+                  { act: 'exactRelaxAndPlace', label: `✓ Esnek Yap & ${span}'e Yerleştir`, pri: true, data: { bid, tid: t.id, cid: cd.id, kind: 'soften_rule', ruleId: diffRule.id, d, p } },
                   { act: 'goFix', label: 'Kurallara Git →', data: { go: 'constraints', id: '' } }
                 ]
               };
@@ -5446,57 +5870,48 @@
         }
       }
 
-      // DURUM 5b: Kilitli tek bir dersi kaydırarak kesin çözüm
+      // DURUM 5b: Kilitli 1 veya 2 dersi kaydırarak kesin çözüm
       if (!fix && t) {
-        const cg = o.cG[cls.id] || {};
-        const tg = o.tG[t.id] || {};
-        for (const s1 of (c.cands[i] || [])) {
-          const d1 = (s1 / P) | 0, p1 = s1 % P;
-          const blockers = new Set();
-          for (let k = 0; k < b.len; k++) {
-            const key = d1 + '-' + (p1 + k);
-            if (cg[key]) blockers.add(cg[key].i);
-            if (tg[key]) blockers.add(tg[key].i);
+        const lsw = findMultiBlockerSwap(i, b, cls, t, coTid, rid, true);
+        if (lsw) {
+          const { d1, p1, movePlan } = lsw;
+          const moveDescs = [];
+          const moveTokens = [];
+          for (const mp of movePlan) {
+            const lbid = m.bid[mp.j];
+            const lpl = S.place[lbid];
+            const lb = m.blocks[mp.j];
+            const lcd = cm.get(lbid.split(':')[0]);
+            const lcls = S.classes[lb.c];
+            const d2 = (mp.toS / P) | 0, p2 = mp.toS % P;
+            const llbl = `${lcls ? lcls.name : ''} ${lcd ? SN(S, lcd.subj) : lbid}`;
+            moveDescs.push({ lbid, llbl, locked: Boolean(lpl.lock), fromSpan: fmtSpan(lpl.d, lpl.p, lb.len), toSpan: fmtSpan(d2, p2, lb.len), d2, p2 });
+            moveTokens.push(`${lbid}@${d2}@${p2}`);
           }
-          if (blockers.size !== 1) continue;
-          const j = [...blockers][0];
-          const lockBid = m.bid[j];
-          const lockPl = S.place[lockBid];
-          if (!lockPl || !lockPl.lock || c.pos[j] < 0) continue;
-          const prevS = c.pos[j];
-          c.unplace(j);
-          let foundS2 = -1;
-          if (c.valid(i, s1)) {
-            c.place(i, s1);
-            for (const s2 of (c.cands[j] || [])) {
-              if (s2 !== prevS && c.valid(j, s2)) { foundS2 = s2; break; }
-            }
-            c.unplace(i);
-          }
-          c.place(j, prevS);
-          if (foundS2 >= 0) {
-            const d2 = (foundS2 / P) | 0, p2 = foundS2 % P;
-            const lB = m.blocks[j];
-            const lCd = cm.get(lockBid.split(':')[0]);
-            const lCls = S.classes[lB.c];
-            const lLbl = `${lCls ? lCls.name : ''} ${lCd ? SN(S, lCd.subj) : lockBid}`;
-            fix = {
-              id: 'df_unlock_swap_' + bid,
-              blockId: bid,
-              guaranteed: true,
-              severity: 'warn',
-              priority: 88,
-              address: `7. Dağıtım ve Program → Kilitli Ders: ${lLbl} (${fmtSpan(lockPl.d, lockPl.p, lB.len)})`,
-              title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Kilitli ${lLbl} Kaydırılarak Kesin Çözüm`,
-              detail: `${fmtSpan(d1, p1, b.len)} saatindeki kilitli ${lLbl} dersi ${fmtSpan(d2, p2, lB.len)} boş saatine taşındığında bu ders çakışmasız yerleşiyor.`,
-              impact: `KESİN ÇÖZÜM: ${lLbl} kilidi açılıp ${fmtSpan(d2, p2, lB.len)} saatine kaydırılır, ${cls.name} ${subjName} → ${fmtSpan(d1, p1, b.len)} yerleşir.`,
-              actions: [
-                { act: 'exactUnlockSwapAndPlace', label: `✓ Kilidi Kaydır & ${fmtSpan(d1, p1, b.len)}'e Yerleştir`, pri: true, data: { bid, d1, p1, moveBid: lockBid, d2, p2 } },
-                { act: 'pick', label: 'Kilitli Dersi Göster →', data: { id: lockBid } }
-              ]
-            };
-            break;
-          }
+          claimFor(cls.id, t.id, coTid, rid, d1, p1, b.len);
+          const firstL = moveDescs[0];
+          const lNames = moveDescs.map(x => `${x.llbl} (${x.fromSpan})`).join(' & ');
+          const moveSummary = moveDescs.map(x => `${x.llbl} → ${x.toSpan}`).join(', ');
+          fix = {
+            id: 'df_unlock_swap_' + bid,
+            blockId: bid,
+            guaranteed: true,
+            severity: 'warn',
+            priority: 88,
+            address: `7. Dağıtım ve Program → Kilitli Ders: ${lNames}`,
+            title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Kilitli Ders Kaydırılarak Kesin Çözüm`,
+            detail: `${fmtSpan(d1, p1, b.len)} saatindeki kilitli ${moveDescs.map(x => x.llbl).join(' ve ')} dersi boş saate (${moveSummary}) taşındığında bu ders çakışmasız yerleşiyor.`,
+            impact: `KESİN ÇÖZÜM: Kilit açılıp ${moveSummary} kaydırılır, ${cls.name} ${subjName} → ${fmtSpan(d1, p1, b.len)} yerleşir.`,
+            actions: [
+              {
+                act: 'exactUnlockSwapAndPlace',
+                label: `✓ Kilidi Kaydır & ${fmtSpan(d1, p1, b.len)}'e Yerleştir`,
+                pri: true,
+                data: { bid, d1, p1, moveBid: firstL.lbid, d2: firstL.d2, p2: firstL.p2, moves: moveTokens.join(',') }
+              },
+              { act: 'pick', label: 'Kilitli Dersi Göster →', data: { id: firstL.lbid } }
+            ]
+          };
         }
       }
 
@@ -5521,9 +5936,10 @@
                 const key = d + '-' + (p + k);
                 if (clsClosedSet.has(key) || aAv[key] === 1) { openOk = false; break; }
               }
-              if (openOk && canSlotRespectRules(cls, altT, cd, bid, d, p, b.len, { ignoreDiff: true })) {
+              if (openOk && !isClaimedFor(cls.id, altT.id, coTid, rid, d, p, b.len) && canSlotRespectRules(cls, altT, cd, bid, d, p, b.len, { ignoreDiff: true })) {
                 const span = fmtSpan(d, p, b.len);
                 const singleBlk = partsAll.length === 1;
+                if (singleBlk) claimFor(cls.id, altT.id, coTid, rid, d, p, b.len);
                 fix = {
                   id: 'df_transfer_' + bid,
                   blockId: bid,

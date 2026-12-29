@@ -24,12 +24,14 @@
         }
       }
       const forbid = rules.forbid || {};
+      const clsSkipL = rules.clsSkipLunch || [];
       const lunchAfter = rules.noLunch && m.lunchAfter > 0 && m.lunchAfter < P ? m.lunchAfter : 0;
       const cands = blocks.map(b => {
         const r = [], fb = forbid[b.sj] || [];
+        const skipL = Boolean(clsSkipL[b.c]);
         for (let d = 0; d < D; d++) {
           for (let p = 0; p + b.len <= P; p++) {
-            if (lunchAfter > 0 && b.len > 1 && p < lunchAfter && p + b.len > lunchAfter) continue;
+            if (lunchAfter > 0 && !skipL && b.len > 1 && p < lunchAfter && p + b.len > lunchAfter) continue;
             let ok = true;
             for (let k = 0; k < b.len && ok; k++) {
               const s = d * P + p + k;
@@ -81,7 +83,7 @@
 
       function why(i, s) {
         const b = blocks[i], d = (s / P) | 0, p = s - d * P, L = b.len;
-        if (lunchAfter > 0 && L > 1 && p < lunchAfter && p + L > lunchAfter) return 'lunch';
+        if (lunchAfter > 0 && !clsSkipL[b.c] && L > 1 && p < lunchAfter && p + L > lunchAfter) return 'lunch';
         if (s < 0 || s >= N || !allow[i][s] || p + L > P) return 'allow';
         const cb = b.c * N;
         for (let k = 0; k < L; k++) if (cOcc[cb + s + k] !== -1) return 'cls';

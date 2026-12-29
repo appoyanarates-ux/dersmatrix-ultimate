@@ -1120,7 +1120,7 @@ def _detect_block_parity_conflicts(data):
             return [int(x) for x in pat if int(x) > 0]
         return [int(x) for x in str(pat).split("+") if x.strip().isdigit() and int(x) > 0]
 
-    def max_blocks_ge(closed_arr, dmax_val, min_len):
+    def max_blocks_ge(closed_arr, dmax_val, min_len, split_lunch=True):
         closed_set = set(closed_arr or [])
         eff_dmax = min(P, int(dmax_val)) if int(dmax_val or 0) > 0 else P
         cap = 0
@@ -1128,7 +1128,7 @@ def _detect_block_parity_conflicts(data):
             run = 0
             day_cap = 0
             for p in range(P):
-                if lunch_hard and lunch_after > 0 and p == lunch_after and run > 0:
+                if split_lunch and lunch_hard and lunch_after > 0 and p == lunch_after and run > 0:
                     day_cap += run // min_len
                     run = 0
                 if f"{d}-{p}" not in closed_set:
@@ -1170,16 +1170,18 @@ def _detect_block_parity_conflicts(data):
                         need += 1
         return need
 
+    is_dual_shift_p = str(school.get("educationMode") or "") == "dual_shift"
     conflicts = []
     for cid, cls in classes.items():
         aid_map = by_cls_aid.get(cid)
         if not aid_map:
             continue
+        cls_split_lunch = not (is_dual_shift_p and str(cls.get("shift") or "full") in ("morning", "afternoon"))
         for min_len in range(2, P + 1):
             need = min_need_ge(aid_map, min_len)
             if need <= 0:
                 continue
-            cap = max_blocks_ge(cls.get("closedSlots", []), P, min_len)
+            cap = max_blocks_ge(cls.get("closedSlots", []), P, min_len, split_lunch=cls_split_lunch)
             if need > cap:
                 conflicts.append({
                     "kind": "class",
@@ -1195,11 +1197,15 @@ def _detect_block_parity_conflicts(data):
         aid_map = by_t_aid.get(tid)
         if not aid_map:
             continue
+        t_has_full = any(
+            not (is_dual_shift_p and str(classes.get(b["classId"], {}).get("shift") or "full") in ("morning", "afternoon"))
+            for bl in aid_map.values() for b in bl
+        )
         for min_len in range(2, P + 1):
             need = min_need_ge(aid_map, min_len)
             if need <= 0:
                 continue
-            cap = max_blocks_ge(t.get("closedSlots", []), t.get("dmax") or P, min_len)
+            cap = max_blocks_ge(t.get("closedSlots", []), t.get("dmax") or P, min_len, split_lunch=t_has_full)
             if need > cap:
                 conflicts.append({
                     "kind": "teacher",
@@ -1791,15 +1797,20 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
     x_vars = []
     teacher_slot_vars = defaultdict(list)
     teacher_bldg_slot_vars = defaultdict(list)
+    teacher_shift_day_vars_c = defaultdict(lambda: defaultdict(list))
     class_slot_vars = defaultdict(list)
     class_all_groups = defaultdict(set)
     aid_pat_day_vars = defaultdict(lambda: defaultdict(list))
     class_subj_day_vars = defaultdict(lambda: defaultdict(list))
     parallel_groups = defaultdict(list)
+    is_dual_shift_c = str(school.get("educationMode") or "") == "dual_shift"
+    preserve_hints_w_c = max(0, int(options.get("preserveHintsWeight") or 0))
+    all_hinted_c = bool(seed_placements and all(b.get("patIndex", 0) > 0 or b["blockId"] in seed_placements for b in vblocks))
 
     for vbi, b in enumerate(vblocks):
         cid = b["classId"]
         cls = classes.get(cid, {})
+        cls_shift_c = str(cls.get("shift") or "full")
         cls_closed = set(cls.get("closedSlots", []))
         t_ids = [t for t in ([b.get("teacherId")] + list(b.get("coTeacherIds", []))) if t]
         t_closed = set()
@@ -1815,7 +1826,8 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
         locked = bool(b.get("locked"))
         locked_pl = b.get("lockedPlacement")
         act_var = b["activeVar"]
-        seed_pl = (seed_placements or {}).get(b["blockId"]) if b.get("patIndex", 0) == 0 else None
+        hint_pl_c = (b.get("hintPlacement") if options.get("useHints", True) else None) if b.get("patIndex", 0) == 0 else None
+        seed_pl = ((seed_placements or {}).get(b["blockId"]) if all_hinted_c else None) if b.get("patIndex", 0) == 0 else None
 
         b_vars = {}
         for d in range(D):
@@ -1848,6 +1860,9 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
                     penalties.append(var * cmaps["lunch_soft_w"])
                 if soft_f_pen > 0:
                     penalties.append(var * soft_f_pen)
+                if is_dual_shift_c and cls_shift_c in ("morning", "afternoon"):
+                    for tid in t_ids:
+                        teacher_shift_day_vars_c[(tid, d)][cls_shift_c].append((p, length, var))
 
                 for k in range(length):
                     for tid in t_ids:
@@ -1857,6 +1872,11 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
                     class_all_groups[cid].add(sg)
                 aid_pat_day_vars[(b["assignmentId"], b["patIndex"], b["blockCount"], bool(b.get("allowMultipleSameDay")))][d].append(var)
                 class_subj_day_vars[(cid, sk)][d].append(var)
+
+        if preserve_hints_w_c > 0 and hint_pl_c is not None and b_vars:
+            h_dp_c = (int(hint_pl_c["day"]), int(hint_pl_c["period"]))
+            if h_dp_c in b_vars:
+                penalties.append((act_var - b_vars[h_dp_c]) * preserve_hints_w_c)
 
         if not b_vars:
             if isinstance(act_var, int):
@@ -2016,6 +2036,21 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
 
     _add_teacher_class_constraints(model, D, P, vblocks, x_vars, cmaps, penalties=penalties, tag="c")
 
+    if is_dual_shift_c and teacher_shift_day_vars_c:
+        for (tid, d), smap in teacher_shift_day_vars_c.items():
+            m_list = smap.get("morning")
+            a_list = smap.get("afternoon")
+            if m_list and a_list:
+                has_m = model.NewBoolVar(f"cdsm_{tid}_{d}")
+                has_a = model.NewBoolVar(f"cdsa_{tid}_{d}")
+                for _, _, mv in m_list:
+                    model.Add(has_m >= mv)
+                for _, _, av in a_list:
+                    model.Add(has_a >= av)
+                both_s = model.NewBoolVar(f"cdsb_{tid}_{d}")
+                model.Add(both_s >= has_m + has_a - 1)
+                penalties.append(both_s * 55)
+
     auto_free_pat = bool(options.get("autoFreeDayForOpenTeachers"))
     pat_assigned_h = defaultdict(int)
     for a in data.get("assignments", []):
@@ -2036,6 +2071,7 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
         exp_d_p = max(1, min(open_days_p, D - want_free)) if want_free > 0 else open_days_p
         bal_ceil_p = max(1, (ah_t + exp_d_p - 1) // exp_d_p) if ah_t > 0 else P
         wday_list = []
+        wday_by_d_p = {}
         for d in range(D):
             occ_p = []
             for p in range(P):
@@ -2064,6 +2100,7 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
             wday_v, day_gaps = _build_day_envelope(model, f"ct_{tid}_{d}", occ_p)
             if wday_v is not None:
                 wday_list.append(wday_v)
+                wday_by_d_p[d] = wday_v
                 if ah_t >= 6 and len(active_occ) >= 2:
                     shr_p = model.NewIntVar(0, 2, f"ctshr_{tid}_{d}")
                     model.Add(shr_p >= 2 * wday_v - sum(active_occ))
@@ -2074,6 +2111,13 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
                     penalties.append(obal_p * 14)
             for gvar in day_gaps:
                 penalties.append(gvar * 400)
+        duty_day_p = t.get("dutyDay")
+        if duty_day_p is not None and ah_t > 0 and (want_free > 0 or auto_free_pat):
+            dd_p = int(duty_day_p)
+            if dd_p in wday_by_d_p:
+                eduty_p = model.NewBoolVar(f"ceduty_{tid}")
+                model.Add(eduty_p + wday_by_d_p[dd_p] >= 1)
+                penalties.append(eduty_p * 35)
         if want_free > 0 and wday_list and D > 1:
             tmax = max(1, D - want_free)
             ex_d = model.NewIntVar(0, D, f"ctexd_{tid}")
@@ -2097,7 +2141,13 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
             active_c = [v for v in occ_c if v is not None]
             if active_c and dmax < P:
                 model.Add(sum(active_c) <= dmax)
-            _, c_gaps = _build_day_envelope(model, f"cc_{cid}_{d}", occ_c)
+            wday_c_p, c_gaps = _build_day_envelope(model, f"cc_{cid}_{d}", occ_c)
+            if wday_c_p is not None and len(active_c) >= 2:
+                first_open_cp = next((p for p in range(P) if occ_c[p] is not None), None)
+                if first_open_cp is not None and occ_c[first_open_cp] is not wday_c_p:
+                    cls_ls_p = model.NewBoolVar(f"ccls_ls_{cid}_{d}")
+                    model.Add(cls_ls_p >= wday_c_p - occ_c[first_open_cp])
+                    penalties.append(cls_ls_p * 12)
             for gvar in c_gaps:
                 penalties.append(gvar * 100)
 
@@ -2382,15 +2432,16 @@ def solve_instance(data):
                 out["infeasibleDiagnostics"] = diag
             return out
 
-        # Tam ve tutarli warm-start ipucu: tum bloklarda ipucu varsa rakip degiskenleri 0 ipucuyla kapat; kismi ipucunda yalnizca 1 ipucu ver
+        # Tam ve tutarli warm-start ipucu: yalnizca tum bloklarda ipucu varsa AddHint ver (kismi ipucu CP-SAT AddExactlyOne aramasini yavaslatmaz); fill_flex modunda yerinde kalma cezasi uygula
+        preserve_hints_w = max(0, int(options.get("preserveHintsWeight") or 0))
         if hint_pl:
             h_dp = (int(hint_pl["day"]), int(hint_pl["period"]))
             if h_dp in b_vars:
                 if all_blocks_hinted:
                     for dp_key, var in b_vars.items():
                         model.AddHint(var, 1 if dp_key == h_dp else 0)
-                else:
-                    model.AddHint(b_vars[h_dp], 1)
+                if preserve_hints_w > 0:
+                    penalties.append((1 - b_vars[h_dp]) * preserve_hints_w)
 
         # Her blok tam olarak bir yere yerlesmeli
         model.AddExactlyOne(list(b_vars.values()))

@@ -1708,3 +1708,155 @@ test('5. Ders Görevlendirmeleri: calculateFreeDayPlan ve transferSelectedFreeDa
   assert.equal(trClose.evictedCount, 1, 'Kapatılan Cuma günündeki ders otomatik olarak boşa alınmalı');
   assert.equal(S.place['k1:0'], undefined);
 });
+
+test('Çözüm Önerileri v2.9.14: tc_max_h/tc_day/tc_gap HARD kural teşhisi, 2 saatlik blokta çift engel kaydırma ve çakışmasız çoklu slot rezervasyonu', () => {
+  const EP = loadUiNamespace();
+
+  // A) Çakışmasız çoklu slot rezervasyonu: aynı sınıfta yerleşmeyen iki ayrı 1 saatlik ders aynı (0,0) saatine değil farklı boş saatlere önerilmeli
+  const S1 = EP.blank();
+  S1.school.D = 1; S1.school.P = 3;
+  S1.classes = [{ id: 'c1', name: '5/A', grade: 5, closed: [] }];
+  S1.teachers = [
+    { id: 't1', name: 'Öğr 1', branch: 'Matematik', dmax: 3, wmax: 10, av: {} },
+    { id: 't2', name: 'Öğr 2', branch: 'Türkçe', dmax: 3, wmax: 10, av: {} }
+  ];
+  S1.subjects = { MAT: ['Matematik', 'MAT', 'Matematik'], TUR: ['Türkçe', 'TÜR', 'Türkçe'] };
+  S1.cards = [
+    { id: 'k1', classId: 'c1', subj: 'MAT', hours: 1, pattern: '1', teacherId: 't1', kind: 'zorunlu' },
+    { id: 'k2', classId: 'c1', subj: 'TUR', hours: 1, pattern: '1', teacherId: 't2', kind: 'zorunlu' }
+  ];
+  S1.place = {};
+  const sug1 = EP.analyzeUnplacedSuggestions(S1);
+  assert.equal(sug1.directFixes.length, 2);
+  const f1 = sug1.byBlock['k1:0'].actions[0].data;
+  const f2 = sug1.byBlock['k2:0'].actions[0].data;
+  assert.notEqual(`${f1.d}-${f1.p}`, `${f2.d}-${f2.p}`, 'İki yerleşmeyen bloğa aynı sınıf saati önerilmemeli');
+
+  // B) 2 saatlik yerleşmeyen blok (k_big:0), tek uygun 2 saatlik aralıkta (0,0)-(0,1) iki ayrı 1 saatlik dersle (k_s1:0 ve k_s2:0) tutulmuşken 2 dersi kaydırarak kesin çözüm bulmalı!
+  const S2 = EP.blank();
+  S2.school.D = 1; S2.school.P = 4;
+  S2.classes = [{ id: 'c1', name: '6/A', grade: 6, closed: [] }];
+  S2.teachers = [
+    { id: 't_big', name: 'Fen Öğr', branch: 'Fen Bilimleri', dmax: 4, wmax: 10, av: { '0-2': 1, '0-3': 1 } }, // Yalnızca 0-0 ve 0-1 açık!
+    { id: 't_s1', name: 'Müzik Öğr', branch: 'Müzik', dmax: 4, wmax: 10, av: {} },
+    { id: 't_s2', name: 'Resim Öğr', branch: 'Görsel Sanatlar', dmax: 4, wmax: 10, av: {} }
+  ];
+  S2.subjects = { FEN: ['Fen Bilimleri', 'FEN', 'Fen Bilimleri'], MUZ: ['Müzik', 'MÜZ', 'Müzik'], GOR: ['Görsel Sanatlar', 'GÖR', 'Görsel Sanatlar'] };
+  S2.cards = [
+    { id: 'k_big', classId: 'c1', subj: 'FEN', hours: 2, pattern: '2', teacherId: 't_big', kind: 'zorunlu' },
+    { id: 'k_s1', classId: 'c1', subj: 'MUZ', hours: 1, pattern: '1', teacherId: 't_s1', kind: 'zorunlu' },
+    { id: 'k_s2', classId: 'c1', subj: 'GOR', hours: 1, pattern: '1', teacherId: 't_s2', kind: 'zorunlu' }
+  ];
+  S2.place = {
+    'k_s1:0': { d: 0, p: 0, lock: false },
+    'k_s2:0': { d: 0, p: 1, lock: false }
+  };
+  const sug2 = EP.analyzeUnplacedSuggestions(S2);
+  const fixBig = sug2.byBlock['k_big:0'];
+  assert.ok(fixBig && fixBig.guaranteed, '2 saatlik blok için 2 adet 1 saatlik engelleyiciyi kaydıran kesin çözüm bulunmalı');
+  assert.equal(fixBig.actions[0].act, 'exactSwapAndPlace');
+  const moves = fixBig.actions[0].data.moves.split(',');
+  assert.equal(moves.length, 2, 'İki engelleyici ders birlikte kaydırılmalı');
+  for (const tok of moves) {
+    const [mb, md, mp] = tok.split('@');
+    S2.place[mb] = { d: +md, p: +mp, lock: false };
+  }
+  S2.place['k_big:0'] = { d: fixBig.actions[0].data.d1, p: fixBig.actions[0].data.p1, lock: false };
+  assert.equal(EP.placedCore(S2).bad.length, 0, 'Çift kaydırma uygulandığında hiçbir kural ihlali olmamalı');
+  assert.equal(EP.occ(S2).un.length, 0, 'Tüm bloklar eksiksiz yerleşmiş olmalı');
+
+  // C) tc_max_h HARD (X=2) nedeniyle aynı sınıfta aynı günde 2+1=3 saat engelleniyorsa Çözüm Önerileri bu kuralı nokta atışı yakalamalı
+  const S3 = EP.blank();
+  S3.school.D = 1; S3.school.P = 4;
+  S3.classes = [{ id: 'c1', name: '7/A', grade: 7, closed: [] }];
+  S3.teachers = [{ id: 't1', name: 'Ali Öğr', branch: 'Matematik', dmax: 4, wmax: 10, av: {} }];
+  S3.subjects = { MAT: ['Matematik', 'MAT', 'Matematik'], ZKA: ['Zeka Oyunları', 'ZKA', 'Matematik'] };
+  S3.cards = [
+    { id: 'k1', classId: 'c1', subj: 'MAT', hours: 2, pattern: '2', teacherId: 't1', kind: 'zorunlu' },
+    { id: 'k2', classId: 'c1', subj: 'ZKA', hours: 1, pattern: '1', teacherId: 't1', kind: 'secmeli' }
+  ];
+  const rMax = S3.rules.find(r => r.type === 'tc_max_h');
+  rMax.on = true; rMax.level = 'HARD'; rMax.max = 2;
+  S3.place = { 'k1:0': { d: 0, p: 0, lock: false } }; // 0-0 ve 0-1 dolu (2 saat); 0-3 boş ama tc_max_h HARD X=2 engelliyor!
+  const sug3 = EP.analyzeUnplacedSuggestions(S3);
+  assert.ok(sug3.other.some(o => o.id === 'o_rule_tc_max_h'), 'Diğer Öneriler sekmesinde tc_max_h HARD kuralı yer almalı');
+  const fix3 = sug3.byBlock['k2:0'];
+  assert.ok(fix3 && fix3.guaranteed && fix3.id.startsWith('df_tcmax_'), `Kesin çözümlerde tc_max_h esnetme önerisi üretilmeli (bulunan=${fix3 && fix3.id})`);
+});
+
+test('D1-D5 & T2: fill_flex preserveHintsWeight, dual-shift lunch exemption, tclass compliance row, and modern default uiStyle', async () => {
+  const EP = loadUiNamespace();
+  const S = EP.blank();
+  assert.equal(S.ui.uiStyle, 'modern', 'T2: Yeni/varsayılan arayüz stili modern olmalı');
+
+  // D3: İkili öğretimde sabahçı (morning) ve öğlenci (afternoon) şubeler öğle arası (lunchAfter=3) kısıtına takılmamalı
+  S.school.educationMode = 'dual_shift';
+  S.school.D = 1;
+  S.school.P = 6;
+  S.school.lunchAfter = 3;
+  const rLunch = S.rules.find(r => r.type === 'lunch');
+  rLunch.on = true;
+  rLunch.level = 'HARD';
+  S.classes = [
+    { id: 'cM', name: '5/A Sabah', grade: 5, shift: 'morning', closed: ['0-0', '0-1', '0-4', '0-5'] }, // Sadece 0-2 ve 0-3 açık (lunchAfter=3 sınırını geçiyor!)
+    { id: 'cF', name: '5/B Tam', grade: 5, shift: 'full', closed: [] }
+  ];
+  S.teachers = [
+    { id: 't1', name: 'Ayşe Öğr', branch: 'Matematik', dmax: 6, wmax: 20, av: {} }
+  ];
+  S.subjects = { MAT: ['Matematik', 'MAT', 'Matematik'], MUZ: ['Müzik', 'MÜZ', 'Müzik'] };
+  S.cards = [
+    { id: 'kM', classId: 'cM', subj: 'MAT', hours: 2, pattern: '2', teacherId: 't1', kind: 'zorunlu' },
+    { id: 'kE', classId: 'cF', subj: 'MUZ', hours: 3, pattern: '2+1', teacherId: 't1', kind: 'ek' }
+  ];
+
+  // D5: tclass kuralı (branş dışı en fazla 2 saat) eklendiğinde Detaylı Kural Uyum Raporu'nda her zaman görünmeli
+  S.rules.push({ id: 'rtc1', type: 'tclass', on: true, who: 'all', scope: 'dis', max: 2, ids: [] });
+
+  const pc = EP.precheck(S);
+  assert.ok(!pc.some(x => x.lvl === 'err' && x.msg.includes('5/A Sabah')), 'D3: Sabahçı şubede lunchAfter sınırından geçen 2 saatlik blok hata üretmemeli');
+
+  // CORE da sabahçı şubede 0-2..0-3 yerleşimini geçerli saymalı
+  S.place = { 'kM:0': { d: 0, p: 2, lock: false }, 'kE:0': { d: 0, p: 0, lock: true }, 'kE:1': { d: 0, p: 4, lock: false } };
+  assert.equal(EP.placedCore(S).bad.length, 0, 'D3: CORE sabahçı şubede lunchAfter geçişini geçerli kabul etmeli');
+
+  const comp = EP.analyzeRuleCompliance(S);
+  const lunchRow = comp.rules.find(r => r.key === 'lunch');
+  assert.equal(lunchRow.violated, 0, 'D3: Kural uyum raporunda sabahçı şube öğle arası ihlali sayılmamalı');
+  const tcRow = comp.rules.find(r => r.key === 'tclass');
+  assert.ok(tcRow && tcRow.on && tcRow.violated > 0, 'D5: Kural uyum raporunda tclass sınırı aşımı raporlanmalı');
+
+  // D1: fill vs fill_flex v3 dönüşümü ve OR-Tools preserveHintsWeight esnek tamamlaması
+  const v3Fill = EP.stateToV3Project(S, { mode: 'fill', useHints: true });
+  assert.equal(v3Fill.placements['kM:0'].lock, true, 'fill modunda tüm yerleşik dersler sabitlenir');
+  const v3Flex = EP.stateToV3Project(S, { mode: 'fill_flex', useHints: true });
+  assert.equal(v3Flex.placements['kE:0'].lock, true, 'D1 fill_flex: Kullanıcının kilitlediği ders kilitli kalmalı');
+  assert.equal(v3Flex.placements['kM:0'].lock, false, 'D1 fill_flex: Kilitli olmayan ders esnek kaydırmaya açık (hint) olmalı');
+
+  // Gerçek OR-Tools üzerinde fill_flex: mevcut açık ders engelleyici konumdayken 1 ders kaydırarak %100 tamamlamalı
+  const Sfill = EP.blank();
+  Sfill.school.D = 1; Sfill.school.P = 3;
+  Sfill.classes = [{ id: 'c1', name: '8/A', grade: 8, closed: [] }];
+  Sfill.teachers = [
+    { id: 'tA', name: 'Öğr A', branch: 'Türkçe', dmax: 3, wmax: 10, av: { '0-2': 1 } }, // 2 saatlik dersi yalnızca 0-0..0-1'e sığar!
+    { id: 'tB', name: 'Öğr B', branch: 'Müzik', dmax: 3, wmax: 10, av: {} }
+  ];
+  Sfill.subjects = { TRK: ['Türkçe', 'TRK', 'Türkçe'], MUZ: ['Müzik', 'MÜZ', 'Müzik'] };
+  Sfill.cards = [
+    { id: 'cTrk', classId: 'c1', subj: 'TRK', hours: 2, pattern: '2', teacherId: 'tA', kind: 'zorunlu' },
+    { id: 'cMuz', classId: 'c1', subj: 'MUZ', hours: 1, pattern: '1', teacherId: 'tB', kind: 'zorunlu' }
+  ];
+  // Müzik (açık/kilitsiz) 0-1'e konmuş, Türkçe yerleşmemiş! Sıkı fill sığdıramaz ama fill_flex Müzik'i 0-2'ye kaydırıp %100 çözer!
+  Sfill.place = { 'cMuz:0': { d: 0, p: 1, lock: false } };
+  const adapter = new OrToolsAdapter();
+  const flexInput = buildSolverInput(EP.stateToV3Project(Sfill, { mode: 'fill_flex', useHints: true }), {
+    timeLimitSeconds: 15,
+    numWorkers: 2,
+    preserveHintsWeight: 140,
+    stopWhenComplete: true
+  });
+  const resFlex = await adapter.solve(flexInput);
+  assert.ok(['OPTIMAL', 'FEASIBLE'].includes(resFlex.status) && Object.keys(resFlex.placements).length === 2, 'D1: OR-Tools fill_flex açık engelleyici dersi kaydırarak %100 tamamlamalı');
+  assert.equal(resFlex.placements['cTrk:0'].period, 0);
+  assert.equal(resFlex.placements['cMuz:0'].period, 2);
+});

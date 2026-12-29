@@ -7,11 +7,15 @@ import { parseBlockPattern, ConstraintLevel } from './constants.js';
 export function expandAssignments(project) {
   const blocks = [];
   const P = Number(project.school.periodsPerDay || 7);
+  const isDualShift = project.school?.educationMode === 'dual_shift';
+  const clsShiftMap = new Map((project.classes || []).map(c => [c.id, c.shift || 'full']));
 
   for (const a of project.assignments || []) {
     if (a.deletedAt) continue;
     const parts = parseBlockPattern(a.pattern, a.hours);
     const subj = (project.subjects || {})[a.subjectKey] || {};
+    const clsShift = clsShiftMap.get(a.classId) || 'full';
+    const skipLunchForShift = isDualShift && (clsShift === 'morning' || clsShift === 'afternoon');
 
     const plMap = (project.placements && Object.keys(project.placements).length > 0)
       ? project.placements
@@ -35,7 +39,7 @@ export function expandAssignments(project) {
         roomId: a.roomId || null,
         requiredRoomType: a.requiredRoomType || subj.requiredRoomType || null,
         allowMultipleSameDay: Boolean(a.allowMultipleSameDay),
-        forbidAcrossLunch: subj.forbidAcrossLunch !== false,
+        forbidAcrossLunch: skipLunchForShift ? false : (subj.forbidAcrossLunch !== false),
         locked: Boolean(existing && existing.lock),
         lockedPlacement: existing && existing.lock
           ? { day: existing.day, period: existing.period, roomId: existing.roomId || null }
@@ -65,12 +69,16 @@ export function buildSolverInput(project, options = {}) {
   const activeBuildings = (project.buildings || []).filter(b => !b.deletedAt);
   const activeConstraints = (project.constraints || []).filter(c => !c.deletedAt && c.enabled);
 
+  const isDualShift = project.school?.educationMode === 'dual_shift';
+  const clsShiftMap = new Map(activeClasses.map(c => [c.id, c.shift || 'full']));
   const lockedAssignmentIds = new Set(blocks.filter(b => b.locked).map(b => b.assignmentId));
   const patternCandidates = [];
   for (const a of project.assignments || []) {
     if (a.deletedAt || lockedAssignmentIds.has(a.id)) continue;
     if (Array.isArray(a.candidatePatterns) && a.candidatePatterns.length > 1) {
       const subj = (project.subjects || {})[a.subjectKey] || {};
+      const clsShift = clsShiftMap.get(a.classId) || 'full';
+      const skipLunchForShift = isDualShift && (clsShift === 'morning' || clsShift === 'afternoon');
       patternCandidates.push({
         assignmentId: a.id,
         classId: a.classId,
@@ -83,7 +91,7 @@ export function buildSolverInput(project, options = {}) {
         roomId: a.roomId || null,
         requiredRoomType: a.requiredRoomType || subj.requiredRoomType || null,
         allowMultipleSameDay: Boolean(a.allowMultipleSameDay),
-        forbidAcrossLunch: subj.forbidAcrossLunch !== false,
+        forbidAcrossLunch: skipLunchForShift ? false : (subj.forbidAcrossLunch !== false),
         candidatePatterns: a.candidatePatterns.map(String)
       });
     }
@@ -169,6 +177,7 @@ export function buildSolverInput(project, options = {}) {
       autoStopGraceSeconds: Number(options.autoStopGraceSeconds ?? 1.2),
       improveMode: Boolean(options.improveMode),
       autoImproveStop: Boolean(options.autoImproveStop),
+      preserveHintsWeight: Number(options.preserveHintsWeight || 0),
       streamPlacementProgress: options.streamPlacementProgress !== false
     }
   };

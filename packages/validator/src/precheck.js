@@ -240,13 +240,15 @@ export function runPrecheck(solverInput) {
     return need;
   }
 
+  const isDualShift = solverInput.school?.educationMode === 'dual_shift';
   for (const c of solverInput.classes) {
     const aidMap = blocksByClassAid.get(c.id);
     if (!aidMap) continue;
+    const clsSplitLunch = lunchHard && !(isDualShift && (c.shift === 'morning' || c.shift === 'afternoon'));
     for (let minLen = 2; minLen <= P; minLen++) {
       const need = minBlocksNeedGe(aidMap, minLen);
       if (need <= 0) continue;
-      const cap = maxBlocksOfMinLen(c.closedSlots, c.dmax, minLen, lunchHard);
+      const cap = maxBlocksOfMinLen(c.closedSlots, c.dmax, minLen, clsSplitLunch);
       if (need > cap) {
         issues.push({
           level: 'error',

@@ -116,12 +116,29 @@
         </div>`;
       if (!full) {
         const top = problems.slice(0, 4);
-        return `<div class="card" id="ruleComplianceMini" style="margin-bottom:10px;padding:12px 16px">${head}
-          ${top.length ? `<div class="diag" style="margin-top:10px;gap:6px">${top.map(r => `<div class="row" style="justify-content:space-between;gap:8px;background:var(--soft);border-radius:9px;padding:6px 10px">
-              <span class="small"><b>${esc(r.title)}</b> · ${r.satisfied}/${r.checked} ${esc(r.unit)} (%${r.pct})</span>${stPill(r)}</div>`).join('')}</div>`
-            : `<div class="msg ok" style="margin-top:10px"><span class="ic">✓</span><div><b>Tüm aktif kurallara uyuldu.</b> ${active.length} kural/kısıt denetlendi; esnetilen kural yok${R.forcedCount ? ` (${R.forcedCount} mecburi istisna kapalı günlerden kaynaklanıyor)` : ''}.</div><span></span></div>`}
-          <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn sm pri" data-act="goCompliance">Detaylı Kural Uyum Raporunu Aç →</button></div>
-        </div>`;
+        const openAttr = S.ui && S.ui.compMiniOpen ? ' open' : '';
+        return `<details class="comp-strip" id="ruleComplianceMini" data-details-ui="compMiniOpen"${openAttr}>
+          <summary>
+            <div class="row" style="gap:7px;align-items:center;flex-wrap:wrap">
+              <b style="font-size:13px">Dağıtım Kural ve Kısıt Uyum Özeti:</b>
+              <b style="font-size:14.5px;color:${ovCol}">%${R.overallPct}</b>
+              <span class="pill ${R.hardPassed === R.hardTotal ? 'ok' : 'err'}" style="padding:2px 8px;font-size:11.5px">Zorunlu ${R.hardPassed}/${R.hardTotal}</span>
+              <span class="pill ${R.softPassed === R.softTotal ? 'ok' : 'warn'}" style="padding:2px 8px;font-size:11.5px">Esnek ${R.softPassed}/${R.softTotal}</span>
+              ${R.flexCount ? `<span class="pill warn" style="padding:2px 8px;font-size:11.5px">${R.flexCount} esnetildi</span>` : ''}
+              ${R.forcedCount ? `<span class="pill" style="padding:2px 8px;font-size:11.5px" title="Kapalı günler veya blok sayısı nedeniyle matematiksel olarak kaçınılmaz">${R.forcedCount} mecburi</span>` : ''}
+            </div>
+            <div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap">
+              <button class="btn sm ghost" style="min-height:26px;padding:0 9px;font-size:12px" data-act="goCompliance">Detaylı Kural Uyum Raporunu Aç →</button>
+              <span class="cs-caret" title="Özeti aç / daralt">▾</span>
+            </div>
+          </summary>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+            <div class="bar" style="margin-top:0"><i style="width:${Math.max(0, Math.min(100, R.overallPct))}%;background:${ovCol}"></i></div>
+            ${top.length ? `<div class="diag" style="margin-top:8px;gap:5px">${top.map(r => `<div class="row" style="justify-content:space-between;gap:8px;background:var(--soft);border-radius:8px;padding:5px 10px">
+                <span class="small"><b>${esc(r.title)}</b> · ${r.satisfied}/${r.checked} ${esc(r.unit)} (%${r.pct})</span>${stPill(r)}</div>`).join('')}</div>`
+              : `<div class="msg ok" style="margin-top:8px;padding:7px 10px"><span class="ic">✓</span><div><b>Tüm aktif kurallara uyuldu.</b> ${active.length} kural/kısıt denetlendi; esnetilen kural yok${R.forcedCount ? ` (${R.forcedCount} mecburi istisna kapalı günlerden kaynaklanıyor)` : ''}.</div><span></span></div>`}
+          </div>
+        </details>`;
       }
       const rows = R.rules.map(r => {
         const col = r.status === 'off' ? 'var(--mute)' : r.status === 'ok' ? 'var(--ok)' : pctCol(r.pct);
@@ -416,7 +433,7 @@
       const bridge = C.bridge;
       const webApi = C.webApi;
       const plansCnt = Array.isArray(S.savedPlans) ? S.savedPlans.length : 0;
-      const uiStyle = S.ui.uiStyle === 'modern' ? 'modern' : 'classic';
+      const uiStyle = S.ui.uiStyle === 'classic' ? 'classic' : 'modern';
       return C.H('Sistem ve Güncellemeler', 'Uygulama sürümü, hızlı mini yama güncellemeleri, görünüm teması ve arayüz stili ayarları.') +
         `<div class="grid2">
           <div class="card"><h2>Görünüm, Tema ve Arayüz Stili</h2>

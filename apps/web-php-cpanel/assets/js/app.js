@@ -250,7 +250,7 @@
   const ICON_MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
   const ICON_SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
   function applyTheme(t) {
-    const uiStyle = (S && S.ui && S.ui.uiStyle === 'modern') ? 'modern' : 'classic';
+    const uiStyle = (S && S.ui && S.ui.uiStyle === 'classic') ? 'classic' : 'modern';
     const isDark = t === 'dark' || (t !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     const key = `${t || 'auto'}|${uiStyle}|${isDark ? 1 : 0}`;
     if (key === _lastThemeKey) return;
@@ -741,7 +741,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '2.9.13';
+  const APP_VER = (bridge && bridge.appVersion) || '2.9.14';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -3277,8 +3277,30 @@
       : 'Aynı gün olmasın';
     const defLvl = r => r.type === 'heavy_morning' ? 'PREFERENCE' : (r.type === 'lunch' || r.type === 'pair' || r.type === 'tc_day' || r.type === 'tc_gap' || r.type === 'tc_max_h') ? 'HIGH' : 'HARD';
     const isCoreRule = r => r.type === 'diff' || r.type === 'lunch' || r.type === 'tc_day' || r.type === 'tc_gap' || r.type === 'tc_max_h' || r.type === 'heavy_morning';
+    const livePc = getPrecheck();
+    const ruleConflicts = livePc.filter(x => x.lvl === 'err' && (x.go === 'constraints' || /Zorunlu|farklı gün|tek giriş|azami|en az 1 saat ara|öğle arası|blok/i.test(x.msg)));
+    const tcViolCnt = EP.tcAll(S).length;
+    const hasHardSoftenable = (S.rules || []).some(r => r.on && r.type !== 'tclass' && (r.level || defLvl(r)) === 'HARD' && ['diff', 'lunch', 'tc_day', 'tc_gap', 'tc_max_h', 'heavy_morning', 'pair', 'forbid'].includes(r.type));
+    const liveSimBanner = (ruleConflicts.length || tcViolCnt)
+      ? `<div class="card" style="margin-bottom:14px;border-color:var(--warn);background:var(--warnBg);padding:12px 15px">
+          <div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px">
+            <div>
+              <b style="color:var(--warn)">⚠ Canlı Kural Uyumluluk Simülasyonu: ${ruleConflicts.length + (tcViolCnt ? 1 : 0)} olası çakışma tespit edildi</b>
+              <div class="small" style="margin-top:4px">Seçtiğiniz <b>Zorunlu (Kesin)</b> kural kombinasyonu mevcut ders blokları veya öğretmen kapalı günleriyle matematiksel darboğaz üretiyor:</div>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              ${ruleConflicts.length && hasHardSoftenable ? '<button class="btn sm pri" data-act="softenConflictingRules">Çakışan Zorunlu Kuralları Yüksek Önceliğe Esnet</button>' : ''}
+              ${tcViolCnt ? `<button class="btn sm" data-act="tcFix">Sınırı Aşan ${tcViolCnt} Dersi Yeniden Ata</button>` : ''}
+            </div>
+          </div>
+          <div class="diag" style="margin-top:8px;gap:5px">
+            ${ruleConflicts.slice(0, 4).map(x => `<div class="msg err" style="padding:7px 10px"><span class="ic">!</span><div><div>${x.msg}</div>${x.sug ? `<div class="sug">${x.sug}</div>` : ''}</div>${x.go && x.go !== 'constraints' ? `<button class="btn sm" data-act="goFix" data-go="${x.go}" data-id="${x.id || ''}">İncele →</button>` : '<span></span>'}</div>`).join('')}
+            ${tcViolCnt ? `<div class="msg warn" style="padding:7px 10px"><span class="ic">!</span><div><b>Sınıf Başına Öğretmen Ders Sınırı:</b> Mevcut görevlendirmelerde ${tcViolCnt} ders kartı belirlediğiniz sınırı aşıyor.</div><span></span></div>` : ''}
+          </div>
+        </div>`
+      : `<div class="msg ok" style="margin-bottom:12px;padding:8px 12px"><span class="ic">✓</span><div><b>Canlı Kural Uyumluluk Kontrolü:</b> Seçili tüm dağıtım kuralları mevcut ders yükü, blok yapıları ve açık gün kapasiteleriyle uyumlu.</div><span></span></div>`;
     return H('Kural ve Kısıt Yönetimi', '4 seviyeli kısıt önceliklerini (Zorunlu · Yüksek · Normal · Tercih) ve özel dağıtım kurallarını tek tıkla yönetin.') +
-      `<div class="card"><div class="diag">${S.rules.filter(r => r.type !== 'tclass').map(r => `<div class="msg ${r.on ? '' : 'info'}" style="align-items:center">
+      liveSimBanner + `<div class="card"><div class="diag">${S.rules.filter(r => r.type !== 'tclass').map(r => `<div class="msg ${r.on ? '' : 'info'}" style="align-items:center">
         <button class="sw ${r.on ? 'on' : ''}" data-act="ruleTog" data-id="${r.id}"></button>
         <div><b>${title(r)}</b><div class="small">${esc(desc(r))}</div></div>
         <div class="row" style="gap:6px;flex-wrap:wrap">
@@ -3310,7 +3332,22 @@
 
   function relaxHtml() {
     if (!relax) return '';
-    if (relax.run) return `<div class="sug" style="margin-top:6px"><b>Otomatik deneme sürüyor:</b> ${relax.done || 0}/${relax.total} öğretmen test edildi…</div>`;
+    if (relax.run) {
+      return `<div class="sug" style="margin-top:6px"><b>Otomatik deneme sürüyor:</b> ${relax.done || 0}/${relax.total} aday test edildi${relax.curLabel ? ` · <i>${esc(relax.curLabel)}</i>` : ''}…</div>`;
+    }
+    if (Array.isArray(relax.nativeFixes)) {
+      if (!relax.nativeFixes.length) {
+        return `<div class="sug" style="margin-top:6px">Tek bir kısıtı gevşetmek tek başına yetmedi. Aşağıdaki <b>Öğretmen / Sınıf / Gün / Diğer Öneriler</b> sekmelerinden birden fazla kısıtı birlikte esnetip <b>Baştan Dağıt</b> yapabilirsiniz.</div>`;
+      }
+      return `<div class="sug" style="margin-top:8px">
+        <div><b>✓ OR-Tools CP-SAT ile doğrulanmış %100 kesin çözüm(ler) bulundu!</b> Aşağıdaki seçeneklerden herhangi birine tıkladığınızda tüm program eksiksiz yerleşir:</div>
+        <div class="diag" style="gap:6px;margin-top:8px">${relax.nativeFixes.map((fx, idx) => `<div class="msg ok" style="padding:8px 10px;align-items:center">
+          <span class="ic">✓</span>
+          <div><b>${esc(fx.label)}</b><div class="small muted">${esc(fx.detail)}</div></div>
+          <button class="btn sm pri" data-act="applyNativeRelaxFix" data-i="${idx}">✓ Uygula ve Dağıt</button>
+        </div>`).join('')}</div>
+      </div>`;
+    }
     const ok = (relax.out || []).filter(x => x.ok && S.teachers[x.ti]);
     if (!ok.length) {
       return `<div class="sug" style="margin-top:6px">Tek bir öğretmeni açmak yetmedi. Aşağıdaki <b>Öğretmen / Sınıf / Gün / Diğer Öneriler</b> sekmelerindeki birden fazla kısıtı birlikte gevşetip yeniden dağıtın.</div>`;
@@ -3459,9 +3496,11 @@
         </div>
       </div>`;
     }
-    const g = (v === 'sinif' || v === 'ogr' || v === 'room') ? grid1(o, v === 'sinif' ? 'c' : v === 'ogr' ? 't' : 'r', ent, ed) : sheet(o, isC ? 'c' : 't', ed);
-    const legend = `<div class="legend" style="margin-top:10px"><span><i style="background:repeating-linear-gradient(135deg,var(--closed) 0 2px,transparent 2px 6px)"></i>Kapalı saat</span><span><i style="box-shadow:inset 0 0 0 2px var(--warn)"></i>Tercihen boş</span><span><i style="background:var(--okBg);box-shadow:inset 0 0 0 2px var(--ok)"></i>Taşınabilir</span><span><i style="box-shadow:inset 0 0 0 3px var(--ok)"></i>Yer değiştirilebilir</span><span><i style="background:#dc2626"></i>Kilitli (Çift tıkla değiştir)</span><span><i style="box-shadow:inset 0 0 0 3px #2563eb"></i>Toplu seçim</span></div>`;
-    return `<div class="board-stack"><div class="card">${tabs}${bulkBar}<div class="scroll">${g}</div>${legend}</div><div class="grid2" style="align-items:start">${selPanel(o, ed)}${trayHtml(o)}</div></div>`;
+    const isSingleGrid = v === 'sinif' || v === 'ogr' || v === 'room';
+    const g = isSingleGrid ? grid1(o, v === 'sinif' ? 'c' : v === 'ogr' ? 't' : 'r', ent, ed) : sheet(o, isC ? 'c' : 't', ed);
+    const gridWrap = isSingleGrid ? `<div class="scroll">${g}</div>` : `<div class="sh-wrap scroll">${g}</div>`;
+    const legend = `<div class="legend" style="margin-top:8px"><span><i style="background:repeating-linear-gradient(135deg,var(--closed) 0 2px,transparent 2px 6px)"></i>Kapalı saat</span><span><i style="box-shadow:inset 0 0 0 2px var(--warn)"></i>Tercihen boş</span><span><i style="background:var(--okBg);box-shadow:inset 0 0 0 2px var(--ok)"></i>Taşınabilir</span><span><i style="box-shadow:inset 0 0 0 3px var(--ok)"></i>Yer değiştirilebilir</span><span><i style="background:light-dark(#fef3c7,#451a03);box-shadow:inset 0 0 0 2px #d97706"></i>🔒 Kilitli (Branş rengi korunur · çift tıkla değiştir)</span><span><i style="box-shadow:inset 0 0 0 3px #2563eb"></i>Toplu seçim</span></div>`;
+    return `<div class="board-stack"><div class="card" style="padding:12px 14px">${tabs}${bulkBar}${gridWrap}${legend}</div><div class="grid2" style="align-items:start">${selPanel(o, ed)}${trayHtml(o)}</div></div>`;
   }
 
   function renderSugActionButtons(acts) {
@@ -3504,8 +3543,20 @@
           const cnt = {}, top = {};
           for (const s of cs) { const w = c.why(i, s), k = w.startsWith('tch:') ? 'tch' : w; cnt[k] = (cnt[k] || 0) + 1; if (k === 'tch') { const nm = S.classes[m.blocks[+w.slice(4)].c].name; top[nm] = (top[nm] || 0) + 1; } }
           const tt = Object.entries(top).sort((a, b2) => b2[1] - a[1]).slice(0, 2).map(x => x[0]).join(', ');
-          const parts = [cnt.cls && `${cnt.cls} sınıfta başka ders var`, cnt.tch && `${cnt.tch} öğretmen başka sınıfta (${esc(tt)})`, cnt.dmax && `${cnt.dmax} günlük sınır`, cnt.cmax && `${cnt.cmax} ardışık sınır`, cnt.diff && `${cnt.diff} farklı gün kuralı`, cnt.pair && `${cnt.pair} aynı gün olmasın`, cnt.lunch && `${cnt.lunch} öğle arası`].filter(Boolean);
-          msg = cnt[''] ? `${cnt['']} boş yer var; “Dağıtılmayanları dağıt” ile yerleştirilebilir.` : `${cs.length} olası saatin tamamı dolu: ${parts.join(', ')}.`;
+          const parts = [
+            cnt.cls && `${cnt.cls} sınıfta başka ders var`,
+            cnt.tch && `${cnt.tch} öğretmen başka sınıfta${tt ? ' (' + esc(tt) + ')' : ''}`,
+            cnt.dmax && `${cnt.dmax} öğretmen günlük ders sınırı`,
+            cnt.cmax && `${cnt.cmax} öğretmen ardışık ders sınırı`,
+            cnt.tc_max_h && `${cnt.tc_max_h} aynı sınıfta günlük azami saat sınırı`,
+            cnt.tc_day && `${cnt.tc_day} aynı sınıfa günde tek giriş kuralı`,
+            cnt.tc_gap && `${cnt.tc_gap} aynı sınıfta art arda ders yasağı`,
+            cnt.diff && `${cnt.diff} aynı ders farklı günlere kuralı`,
+            cnt.pair && `${cnt.pair} aynı gün olmasın kuralı`,
+            cnt.lunch && `${cnt.lunch} öğle arası blok kuralı`,
+            cnt.allow && `${cnt.allow} saat yasağı / sabah öncelik kuralı`
+          ].filter(Boolean);
+          msg = cnt[''] ? `${cnt['']} boş yer var; “Dağıtılmayanları dağıt” veya aşağıdaki tek tıkla yerleştirme ile konabilir.` : `${cs.length} olası saatin tamamı dolu/engelli: ${parts.join(', ') || 'çoklu kural çakışması'}.`;
           links.push(Lnk('Dersi seç →', `data-act="pick" data-id="${id}"`), Lnk(esc(t.name) + ' →', `data-act="goFix" data-go="teachers" data-id="${t.id}"`));
         }
       }
@@ -3643,6 +3694,19 @@
         }).join('')}</div>`
       : `<p class="small muted" style="padding:8px 2px">Bu kategoride ek engel tespit edilmedi. “★ Kesin Çözümler (Tam Adresli)” sekmesini veya “Otomatik Deneme ile Çözüm Bul” düğmesini kullanabilirsiniz.</p>`;
 
+    const totBlocks = o.m.blocks.length;
+    const placedCnt = totBlocks - o.un.length;
+    const notSolvedYet = totBlocks > 0 && o.un.length > Math.max(4, Math.floor(totBlocks * 0.55)) && (!S.last || S.last.status !== 'partial');
+    const precheckErrBanner = errs > 0 ? `<div class="diag" style="margin-top:10px;margin-bottom:4px">${diagHtml()}</div>` : '';
+    const notSolvedBanner = notSolvedYet ? `<div class="msg info" style="margin-top:10px">
+      <span class="ic">i</span>
+      <div>
+        <b>Program henüz tam dağıtılmadı (${placedCnt}/${totBlocks} blok yerleşik)</b>
+        <div class="sug">Dersleri tek tek yerleştirmek yerine önce sağ üstten <b>Baştan Dağıt</b> düğmesine basarak tüm 6 optimizasyon motorunun programı otomatik dağıtmasını sağlayın; yerleşmeyen ders kalırsa nokta atışı kesin çözümler burada listelenir.</div>
+      </div>
+      <button class="btn sm pri" data-act="solve" ${running ? 'disabled' : ''}>Tüm Motorlarla Baştan Dağıt</button>
+    </div>` : '';
+
     return `<div class="card" id="sugBox" style="background:var(--soft);border:1.5px solid light-dark(#059669,#34d399);padding:14px 16px;margin:${isTop ? '0 0 12px' : '12px 0 14px'}">
       <div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div>
@@ -3650,12 +3714,14 @@
           <p class="small muted" style="margin-top:3px">Her yerleşmeyen ders için <b>📍 Tam Adres</b> (Menü → Öğretmen/Şube → Gün ve Saat) ve kurallara göre simüle edilip doğrulanmış <b>✓ Kesin Çözüm</b> üretildi. Tek tıkla doğrudan uygulayıp yerleştirebilirsiniz.</p>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap">
-          ${guarCnt > 0 ? `<button class="btn sm pri" data-act="applyAllExactFixes" ${running ? 'disabled' : ''} title="Doğrulanmış kesin çözümleri sırayla uygulayıp yerleşmeyen dersleri anında tabloya yerleştirir">✓ Kesin Çözümleri Tek Tıkla Uygula (${guarCnt})</button>` : ''}
-          <button class="btn sm ${guarCnt ? '' : 'pri'}" data-act="relax" ${running ? 'disabled' : ''} title="Kapalı saati olan öğretmenleri tek tek deneyerek tüm programı %100 çözen öğretmeni bulur">Otomatik Deneme ile Çözüm Bul</button>
+          ${guarCnt > 0 && !notSolvedYet ? `<button class="btn sm pri" data-act="applyAllExactFixes" ${running ? 'disabled' : ''} title="Doğrulanmış kesin çözümleri sırayla uygulayıp yerleşmeyen dersleri anında tabloya yerleştirir">✓ Kesin Çözümleri Tek Tıkla Uygula (${guarCnt})</button>` : ''}
+          <button class="btn sm ${guarCnt && !notSolvedYet ? '' : 'pri'}" data-act="relax" ${running ? 'disabled' : ''} title="OR-Tools CP-SAT ile kapalı günleri, zorunlu kuralları ve blok bölmeyi tek tek test ederek tüm programı %100 çözen en küçük değişikliği bulur">Otomatik Deneme ile Çözüm Bul</button>
           <button class="btn sm" data-act="fill" ${running ? 'disabled' : ''}>Dağıtılmayanları Dağıt</button>
           <button class="btn sm" data-act="solve" ${running ? 'disabled' : ''}>Baştan Dağıt</button>
         </div>
       </div>
+      ${notSolvedBanner}
+      ${precheckErrBanner}
       ${relax ? `<div class="msg info" style="margin-top:10px"><span class="ic">?</span><div><b>Otomatik Deneme Sonucu</b>${relaxHtml()}</div><span></span></div>` : ''}
       <div class="tabs" style="margin:10px 0 10px;display:inline-flex;flex-wrap:wrap">
         ${sugTabs.map(([k, lbl, arr]) => `<button data-act="sugTab" data-v="${k}" class="${curSugTab === k ? 'on' : ''}">${lbl} (${arr.length})</button>`).join('')}
@@ -3925,8 +3991,32 @@
     const mainPlan = plans ? (plans.find(p => p.id === S.activeAltId) || plans[0]) : null;
     const isMainTab = !plans || (curPlan && curPlan.id === S.activeAltId);
 
-    // Yan yana sekmeler: [ ★ Ana Program ] [ Alternatif #2 ] [ Alternatif #3 ] [ + Yeni Alternatif ]
-    const tabBar = `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
+    // Kompakt üst başlık + yan yana alternatif sekmeler (Tablonun ilk ekranda tam görünmesi için yüksekliği optimize edildi)
+    const wsHeader = `<div class="ws-head">
+      <div class="row" style="gap:10px;align-items:baseline;flex-wrap:wrap">
+        <h1>Dağıtım ve Program</h1>
+        <span class="small muted">Alternatif sekmelerde bağımsız dağıtım yapın · Dolu derse çift tıklayarak kilitleyin/açın</span>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        ${plans && curPlan && !isMainTab ? (() => {
+          const curM = snapScheduleMetrics(S.place);
+          const mainPlace = (mainPlan && mainPlan.place) || {};
+          const keys = new Set([...Object.keys(S.place || {}), ...Object.keys(mainPlace)]);
+          let diff = 0;
+          for (const k of keys) {
+            const a = (S.place || {})[k], b = mainPlace[k];
+            if (!a || !b || a.d !== b.d || a.p !== b.p) diff++;
+          }
+          return `<input data-altname="${curPlan.id}" value="${esc(curPlan.name)}" title="Sekme adını düzenle" style="min-height:30px;max-width:155px;font-size:12.5px;font-weight:600">
+            <span class="pill" style="background:var(--infoBg);color:var(--info)" title="Boş pencere ve Ana Programla blok farkı">${curM.gaps} boş · ${diff} fark</span>
+            <button class="btn sm" data-act="comparePlans" data-a="${esc(mainPlan.id)}" data-b="${esc(curPlan.id)}" ${running ? 'disabled' : ''}>⇄ Karşılaştır</button>
+            <button class="btn sm pri" data-act="altSetMain" data-id="${curPlan.id}" ${running ? 'disabled' : ''}>★ Ana Program Yap</button>
+            <button class="btn sm danger-ghost" data-act="altDel" data-id="${curPlan.id}" ${running ? 'disabled' : ''}>Sil</button>`;
+        })() : (plans && curPlan ? `<span class="pill ok">★ Aktif Ana Program</span>
+          ${(plans.length >= 2 || plansCnt > 0) ? `<button class="btn sm" data-act="comparePlans" data-a="${esc(mainPlan.id)}" data-b="${esc((plans.find(p => p.id !== mainPlan.id) || {}).id || '')}" ${running ? 'disabled' : ''}>⇄ Karşılaştır</button>` : ''}` : '')}
+      </div>
+    </div>
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
       <div class="tabs" style="display:inline-flex;flex-wrap:wrap">
         ${plans
           ? plans.map(p => {
@@ -3938,26 +4028,6 @@
           : `<button class="on">★ Ana Program <span class="small muted" style="font-weight:500">(${pl}/${tot})</span></button>`}
         <button data-act="altAddTab" ${running ? 'disabled' : ''} style="color:var(--info);font-weight:700" title="Mevcut Ana Programı bozmadan yeni bir alternatif çalışma sekmesi aç">+ Yeni Alternatif</button>
       </div>
-      ${plans && curPlan && !isMainTab ? (() => {
-        const curM = snapScheduleMetrics(S.place);
-        const mainPlace = (mainPlan && mainPlan.place) || {};
-        const keys = new Set([...Object.keys(S.place || {}), ...Object.keys(mainPlace)]);
-        let diff = 0;
-        for (const k of keys) {
-          const a = (S.place || {})[k], b = mainPlace[k];
-          if (!a || !b || a.d !== b.d || a.p !== b.p) diff++;
-        }
-        return `<div class="row" style="gap:6px;flex-wrap:wrap">
-          <input data-altname="${curPlan.id}" value="${esc(curPlan.name)}" title="Sekme adını düzenle" style="min-height:34px;max-width:170px;font-size:13px;font-weight:600">
-          <span class="pill" style="background:var(--infoBg);color:var(--info)" title="Boş pencere ve Ana Programla blok farkı">${curM.gaps} boş · ${diff} blok fark</span>
-          <button class="btn sm" data-act="comparePlans" data-a="${esc(mainPlan.id)}" data-b="${esc(curPlan.id)}" ${running ? 'disabled' : ''} title="Ana Program ile bu alternatifi sınıf, öğretmen ve çarşaf bazında görsel/yazılı karşılaştır">⇄ Ana Programla Karşılaştır</button>
-          <button class="btn sm pri" data-act="altSetMain" data-id="${curPlan.id}" ${running ? 'disabled' : ''}>★ Ana Program Yap</button>
-          <button class="btn sm danger-ghost" data-act="altDel" data-id="${curPlan.id}" ${running ? 'disabled' : ''}>Sekmeyi Sil</button>
-        </div>`;
-      })() : (plans && curPlan ? `<div class="row" style="gap:6px;flex-wrap:wrap">
-        <span class="pill ok">★ Aktif Ana Program</span>
-        ${(plans.length >= 2 || plansCnt > 0) ? `<button class="btn sm" data-act="comparePlans" data-a="${esc(mainPlan.id)}" data-b="${esc((plans.find(p => p.id !== mainPlan.id) || {}).id || '')}" ${running ? 'disabled' : ''} title="Ana Program ile alternatif veya kayıtlı dağıtımları sınıf, öğretmen ve çarşaf bazında karşılaştır">⇄ Karşılaştır (Görsel &amp; Yazı)</button>` : ''}
-      </div>` : '')}
     </div>`;
 
     const changeBanner = dirty ? `<div class="msg warn" id="changeAlertBanner" style="margin-bottom:12px">
@@ -3979,12 +4049,12 @@
       <span></span>
     </div>` : '';
 
-    const eng = `<div class="card" style="margin-bottom:10px;padding:12px 16px">
+    const eng = `<div class="ws-cmd">
       <div class="row" style="justify-content:space-between;gap:8px">
-        <div class="row" style="gap:6px">
+        <div class="row" style="gap:5px">
           <button class="btn sm pri" data-act="solve" ${running || !tot ? 'disabled' : ''}>Baştan dağıt</button>
-          <button class="btn sm" data-act="fill" ${running || !o.un.length ? 'disabled' : ''}>Dağıtılmayanları dağıt</button>
-          <button class="btn sm" data-act="improve" ${running || !pl || !tot ? 'disabled' : ''} title="Mevcut yerleşimi bozmadan tüm optimizasyon motorlarını (OR-Tools CP-SAT + Timefold + Çoklu Motor Portföyü) kullanarak öğretmen boşluklarını (0 pencere), boş günleri ve günlük dengeyi maksimum iyileştirir">İyileştir</button>
+          <button class="btn sm" data-act="fill" ${running || !o.un.length ? 'disabled' : ''} title="Önce mevcut dersleri bozmadan boşluklara yerleştirir; sığmazsa kilitli dersleri koruyarak en az kaydırmayla tamamlar">Dağıtılmayanları dağıt</button>
+          <button class="btn sm" data-act="improve" ${running || !pl || !tot ? 'disabled' : ''} title="Mevcut yerleşimi bozmadan tüm optimizasyon motorlarını kullanarak öğretmen boşluklarını (0 pencere), boş günleri ve günlük dengeyi maksimum iyileştirir">İyileştir</button>
           ${running ? `<button class="btn sm danger-ghost" data-act="stop">Durdur</button>
           <button class="btn sm" data-act="maxFinish" title="Şu ana kadar dağıtılan dersleri şablona işler ve bitirir; yerleşmeyenler altta listelenir">Maksimumda bitir</button>` : ''}
           <button class="btn sm" data-act="quickSavePlan" ${running || !pl ? 'disabled' : ''} title="Mevcut ders dağıtımını kayıtlı dağıtımlar listesine ekler (Ctrl+S)">Dağıtımı Kaydet</button>
@@ -3992,22 +4062,22 @@
           <button class="btn sm danger-ghost" data-act="clearPlan" ${running || !pl ? 'disabled' : ''}>Temizle</button>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-          <label class="chip ${S.ui.autoFreeDays ? 'on' : ''}" style="min-height:34px;border-color:light-dark(#059669,#34d399)" title="Öğretmenler sayfasındaki 'Otomatik Boş Gün (1–4)' seçimleriyle paralel çalışır; kısıtlar elverdiğince her öğretmene mümkün olan maksimum boş günü (1–4) oluşturur">
-            <input type="checkbox" data-ui="autoFreeDays" ${S.ui.autoFreeDays ? 'checked' : ''}> Maksimum boş gün${solverTargetCnt ? ` <span class="small muted">(${solverTargetCnt} öğr. 1–4)</span>` : ''}
+          <label class="chip ${S.ui.autoFreeDays ? 'on' : ''}" style="min-height:31px" title="Öğretmenler sayfasındaki 'Otomatik Boş Gün (1–4)' seçimleriyle paralel çalışır; kısıtlar elverdiğince her öğretmene mümkün olan maksimum boş günü (1–4) oluşturur">
+            <input type="checkbox" data-ui="autoFreeDays" ${S.ui.autoFreeDays ? 'checked' : ''}> Maksimum boş gün${solverTargetCnt ? ` <span class="small muted">(${solverTargetCnt} öğr.)</span>` : ''}
           </label>
-          <select data-ui="prio" style="min-height:34px;font-size:13px" aria-label="Öncelik" title="Öğretmen boşluk (pencere) azaltma düzeyi">
+          <select data-ui="prio" style="min-height:31px;font-size:12.4px" aria-label="Öncelik" title="Öğretmen boşluk (pencere) azaltma düzeyi">
             <option value="gaps_max" ${curPrio === 'gaps_max' ? 'selected' : ''}>Öğretmen boşluklarını maksimum azalt (0 pencere)</option>
             <option value="gaps" ${curPrio === 'gaps' ? 'selected' : ''}>Boşlukları azalt (dengeli)</option>
             <option value="bal" ${curPrio === 'bal' ? 'selected' : ''}>Günlere dengeli dağıt</option>
           </select>
-          <select data-ui="time" style="min-height:34px;font-size:13px" aria-label="Süre sınırı" title="Süre sınırı (Otomatik seçildiğinde dağıtım tamamlanınca çalışma kendiliğinden biter)">${EP.TIME_PRESETS.map(([v, l]) => `<option value="${v}" ${(S.ui.time == null ? -1 : Number(S.ui.time)) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select data-ui="time" style="min-height:31px;font-size:12.4px" aria-label="Süre sınırı" title="Süre sınırı (Otomatik seçildiğinde dağıtım tamamlanınca çalışma kendiliğinden biter)">${EP.TIME_PRESETS.map(([v, l]) => `<option value="${v}" ${(S.ui.time == null ? -1 : Number(S.ui.time)) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         </div>
       </div>
-      <div class="stats" style="margin-top:8px;padding-top:8px">
-        <div><small>Yerleşen blok</small><b id="kPl">${running ? Math.min(live.total || tot, live.placed || 0) : pl} / ${running ? (live.total || tot) : tot}</b><div class="bar"><i id="kBar" style="width:${tot ? Math.round(100 * (running ? Math.min(live.total || tot, live.placed || 0) : pl) / (running ? (live.total || tot) : tot)) : 0}%"></i></div></div>
-        <div><small>Yerleşmeyen</small><b id="kUn" style="color:${o.un.length && !running ? 'var(--err)' : 'inherit'}">${running ? Math.max(0, (live.total || tot) - (live.placed || 0)) : o.un.length}</b></div>
-        <div><small>Kalite / Durum</small><b id="kNd">${running ? (live.qualityScore != null ? `${live.kind === 'improve' && live.baseQuality != null && live.qualityScore >= live.baseQuality ? `${live.baseQuality} → ` : ''}${live.qualityScore}/100${live.solutionsFound ? ` (#${live.solutionsFound})` : ''}` : ((live.placed || 0) < (live.total || tot) ? `Bloklar yerleştiriliyor (%${Math.round(100 * (live.placed || 0) / Math.max(1, live.total || tot))})…` : 'Optimize ediliyor…')) : (L && L.qualityScore != null ? L.qualityScore + '/100' : (pl === tot && tot ? 'Tam' : '—'))}</b></div>
-        <div><small>Süre</small><b id="kMs">${running ? fmtMs(live.ms) : L ? fmtMs(L.ms) : '—'}</b> <span id="kSt" class="small muted">${L && !running ? esc(L.note || '') : (running ? esc(live.status || 'En iyi program aranıyor…') : '')}</span></div>
+      <div class="ws-stats">
+        <span class="ws-stat"><small>Yerleşen:</small><b id="kPl">${running ? Math.min(live.total || tot, live.placed || 0) : pl} / ${running ? (live.total || tot) : tot}</b><span class="bar"><i id="kBar" style="width:${tot ? Math.round(100 * (running ? Math.min(live.total || tot, live.placed || 0) : pl) / (running ? (live.total || tot) : tot)) : 0}%"></i></span></span>
+        <span class="ws-stat"><small>Yerleşmeyen:</small><b id="kUn" style="color:${o.un.length && !running ? 'var(--err)' : 'inherit'}">${running ? Math.max(0, (live.total || tot) - (live.placed || 0)) : o.un.length}</b></span>
+        <span class="ws-stat"><small>Kalite / Durum:</small><b id="kNd">${running ? (live.qualityScore != null ? `${live.kind === 'improve' && live.baseQuality != null && live.qualityScore >= live.baseQuality ? `${live.baseQuality} → ` : ''}${live.qualityScore}/100${live.solutionsFound ? ` (#${live.solutionsFound})` : ''}` : ((live.placed || 0) < (live.total || tot) ? `Bloklar yerleştiriliyor (%${Math.round(100 * (live.placed || 0) / Math.max(1, live.total || tot))})…` : 'Optimize ediliyor…')) : (L && L.qualityScore != null ? L.qualityScore + '/100' : (pl === tot && tot ? 'Tam' : '—'))}</b></span>
+        <span class="ws-stat"><small>Süre:</small><b id="kMs">${running ? fmtMs(live.ms) : L ? fmtMs(L.ms) : '—'}</b><span id="kSt" class="small muted">${L && !running ? esc(L.note || '') : (running ? esc(live.status || 'En iyi program aranıyor…') : '')}</span></span>
       </div></div>`;
 
     const toolBar = `<div class="dtools">
@@ -4038,8 +4108,7 @@
     }
 
     const showCompMini = !running && pl > 0 && (pl === tot || pl > lkCnt || Boolean(L));
-    return H('Dağıtım ve Program', 'Üstten yan yana alternatif sekmeler açıp her birinde bağımsız dağıtım yapabilir, beğendiğinizi ★ Ana Program olarak belirleyebilirsiniz. Dolu derse çift tıklayarak kilitleyin/açın.') +
-      tabBar + changeBanner + altInfoStrip + eng + (showCompMini ? ruleComplianceCardHtml(false) : '') + toolBar + activePanel + board(o, true) + reasonsHtml(o);
+    return wsHeader + changeBanner + altInfoStrip + eng + (showCompMini ? ruleComplianceCardHtml(false) : '') + toolBar + activePanel + board(o, true) + reasonsHtml(o);
   }
 
   /* 8. Haftalık Ders Programları */
@@ -4279,12 +4348,14 @@
     const timer = setInterval(() => { if (running === 'native') { live.ms = Date.now() - t0; upLive(); } }, 150);
 
     try {
-      const v3Proj = EP.stateToV3Project(S, { mode: kind, useHints: kind !== 'full' });
+      const isFill = kind === 'fill';
+      const stage1Time = isFill ? Math.min(6, Math.max(3, timeLimitSeconds)) : timeLimitSeconds;
+      let v3Proj = EP.stateToV3Project(S, { mode: kind, useHints: kind !== 'full' });
       const opts = {
         mode,
         engines: (overrideOpts && overrideOpts.engines) || ALL_ENGINES,
         ...(engine ? { engine } : {}),
-        timeLimitSeconds,
+        timeLimitSeconds: stage1Time,
         objectivePriority: S.ui.prio || 'gaps_max',
         autoFreeDayForOpenTeachers: Boolean(S.ui.autoFreeDays),
         useHints: kind !== 'full',
@@ -4292,19 +4363,48 @@
         autoImproveStop: Boolean(isAutoTime && isImprove),
         streamPlacementProgress: !isImprove || plNow < tot,
         findPartialOnInfeasible: true,
-        stopWhenComplete,
+        stopWhenComplete: isFill ? true : stopWhenComplete,
         autoStopGraceSeconds: 1.2
       };
-      let res = null;
-      if (bridge && typeof bridge.solve === 'function') {
-        res = await bridge.solve(v3Proj, opts);
-      } else if (webApi) {
-        const r = await fetch(`${webApi}?route=solver/solve`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.EVRAKPLUS_CSRF || '' },
-          body: JSON.stringify({ project: v3Proj, options: opts })
+      const invokeRemoteSolve = async (projArg, optsArg) => {
+        if (bridge && typeof bridge.solve === 'function') {
+          return bridge.solve(projArg, optsArg);
+        }
+        if (webApi) {
+          const r = await fetch(`${webApi}?route=solver/solve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.EVRAKPLUS_CSRF || '' },
+            body: JSON.stringify({ project: projArg, options: optsArg })
+          });
+          return r.json();
+        }
+        return null;
+      };
+      let res = await invokeRemoteSolve(v3Proj, opts);
+
+      // D1: Dağıtılmayanları dağıt (fill) 1. aşamada mevcut açık dersleri hiç oynatmadan %100 sığdıramadıysa,
+      // 2. aşamada kullanıcının kilitli derslerini koruyup diğerlerine yerinde kalma önceliği (preserveHintsWeight) vererek tamamla
+      const stage1Cnt = (res && res.bestResult && res.bestResult.placements) ? Object.keys(res.bestResult.placements).length : 0;
+      if (isFill && !nativeStopMode && stage1Cnt < tot) {
+        live.status = 'Boş yer yetmedi; kilitliler korunarak esnek tamamlama (minimum kaydırma) çalışıyor…';
+        upLive();
+        const remSec = Math.max(8, timeLimitSeconds - Math.round((Date.now() - t0) / 1000));
+        const flexProj = EP.stateToV3Project(S, { mode: 'fill_flex', useHints: true });
+        const flexOpts = Object.assign({}, opts, {
+          timeLimitSeconds: remSec,
+          preserveHintsWeight: 140,
+          stopWhenComplete: stopWhenComplete
         });
-        res = await r.json();
+        const flexRes = await invokeRemoteSolve(flexProj, flexOpts);
+        const stage2Cnt = (flexRes && flexRes.bestResult && flexRes.bestResult.placements)
+          ? Object.keys(flexRes.bestResult.placements).length
+          : 0;
+        const stage2PartCnt = (flexRes && flexRes.partialPlacements) ? Object.keys(flexRes.partialPlacements).length : 0;
+        const stage1PartCnt = (res && res.partialPlacements) ? Object.keys(res.partialPlacements).length : stage1Cnt;
+        if (stage2Cnt > stage1Cnt || (stage2Cnt === 0 && stage2PartCnt > stage1PartCnt)) {
+          res = flexRes;
+          v3Proj = flexProj;
+        }
       }
 
       clearInterval(timer);
@@ -4537,7 +4637,195 @@
     wk.postMessage({ cmd: 'improve', m, o: { time: impMs, prio: S.ui.prio || 'gaps_max', autoFreeDays: Boolean(S.ui.autoFreeDays), fixed: lf, start } });
   }
 
+  async function runNativeRelax() {
+    const D = +S.school.D || 5, P = +S.school.P || 7;
+    const o = getOcc(), cm = EP.cardMap(S);
+    const affectedTids = new Set();
+    for (const uIdx of o.un) {
+      const cd = cm.get(o.m.bid[uIdx].split(':')[0]);
+      if (cd && cd.teacherId) affectedTids.add(cd.teacherId);
+      if (cd && cd.coTeacherId) affectedTids.add(cd.coTeacherId);
+    }
+
+    const trials = [];
+    // 1) Önce yerleşmeyen dersi olan öğretmenlerin tek tek kapalı günlerini (en küçük müdahale!) ve tüm kapalı saatlerini sıraya koy
+    const closedTeachers = (S.teachers || [])
+      .map(t => {
+        const closedDays = [];
+        let totalClosed = 0;
+        for (let d = 0; d < D; d++) {
+          let c = 0;
+          for (let p = 0; p < P; p++) if ((t.av || {})[d + '-' + p] === 1) c++;
+          if (c > 0) { closedDays.push({ d, cnt: c }); totalClosed += c; }
+        }
+        return { t, closedDays, totalClosed, affected: affectedTids.has(t.id) ? 1 : 0 };
+      })
+      .filter(x => x.totalClosed > 0)
+      .sort((a, b) => b.affected - a.affected || b.totalClosed - a.totalClosed);
+
+    for (const ct of closedTeachers.slice(0, 6)) {
+      const bestDays = ct.closedDays.slice().sort((a, b) => b.cnt - a.cnt).slice(0, 2);
+      for (const bd of bestDays) {
+        trials.push({
+          kind: 'teacher_day',
+          tid: ct.t.id,
+          day: bd.d,
+          label: `${ct.t.name} · Yalnızca ${GUN[bd.d]} Gününü Aç (+${bd.cnt} saat)`,
+          detail: `Diğer tüm kapalı günler korunur; yalnızca ${ct.t.name} öğretmeninin ${GUN[bd.d]} kapalı saatleri açıldığında tüm okul %100 yerleşiyor.`,
+          mutate: clone => {
+            const tt = clone.teachers.find(x => x.id === ct.t.id);
+            if (tt && tt.av) for (let p = 0; p < P; p++) if (tt.av[bd.d + '-' + p] === 1) delete tt.av[bd.d + '-' + p];
+          }
+        });
+      }
+      if (ct.closedDays.length > 1) {
+        trials.push({
+          kind: 'teacher_all',
+          tid: ct.t.id,
+          label: `${ct.t.name} · Tüm Kapalı Saatlerini Aç (+${ct.totalClosed} saat)`,
+          detail: `${ct.t.name} öğretmeninin kapalı saatleri açıldığında tüm okul %100 eksiksiz dağılıyor.`,
+          mutate: clone => {
+            const tt = clone.teachers.find(x => x.id === ct.t.id);
+            if (tt && tt.av) for (const k of Object.keys(tt.av)) if (tt.av[k] === 1) delete tt.av[k];
+          }
+        });
+      }
+    }
+
+    // 2) Zorunlu (HARD) seçilmiş esnek kuralları Yüksek Öncelik (Esnek) seviyesine almayı test et
+    const ruleLabels = {
+      tc_max_h: 'Bir Öğretmenin Bir Sınıfta Günlük Azami Ders Saati',
+      tc_day: 'Aynı Sınıfa Günde Tek Giriş',
+      tc_gap: 'Aynı Sınıfta İki Ayrı Ders Art Arda Gelmesin',
+      heavy_morning: 'Ana Dersleri Sabah Önceliklendir',
+      lunch: 'Öğle Arası Blok Koruması',
+      diff: 'Aynı Ders Farklı Günlere',
+      pair: 'Aynı Gün Olmasın',
+      forbid: 'Saat Yasağı'
+    };
+    for (const r of (S.rules || [])) {
+      if (!r.on || (r.level || 'HARD') !== 'HARD' || !ruleLabels[r.type]) continue;
+      const targetLvl = r.type === 'heavy_morning' ? 'PREFERENCE' : 'HIGH';
+      trials.push({
+        kind: 'soften_rule',
+        ruleId: r.id,
+        lvl: targetLvl,
+        label: `“${ruleLabels[r.type]}” Kuralını Esnek (${targetLvl === 'PREFERENCE' ? 'Tercih' : 'Yüksek Öncelik'}) Yap`,
+        detail: `Hiçbir öğretmenin kapalı gününe dokunmadan bu kuralı Zorunlu yerine Esnek yaptığınızda tüm dersler %100 yerleşiyor.`,
+        mutate: clone => {
+          const cr = (clone.rules || []).find(x => x.id === r.id);
+          if (cr) cr.level = targetLvl;
+        }
+      });
+    }
+
+    // 3) Blok modu sabit ise otomatik 1+1 esnek blok bölme iznini test et
+    if (S.blkMode !== 'auto') {
+      trials.push({
+        kind: 'auto_blocks',
+        label: 'Ders Bloklarına Otomatik Esnek Bölünme (2 → 1+1) İzni Ver',
+        detail: 'Sıkışan 2 saatlik blokların gerektiğinde 1+1 bölünmesine izin verildiğinde kapalı saat açmadan %100 yerleşiyor.',
+        mutate: clone => {
+          clone.blkMode = 'auto';
+          EP.syncAll(clone, () => true);
+        }
+      });
+    }
+
+    if (!trials.length) {
+      toast('Test edilecek kapalı saat veya esnetilebilir zorunlu kısıt bulunamadı.');
+      return;
+    }
+
+    running = 'relax';
+    nativeStopMode = null;
+    const found = [];
+    const solvedTeacherIds = new Set();
+    relax = { run: true, done: 0, total: trials.length, curLabel: trials[0].label, nativeFixes: [] };
+    render();
+
+    try {
+      for (let idx = 0; idx < trials.length; idx++) {
+        if (nativeStopMode === 'stop' || running !== 'relax') break;
+        const tr = trials[idx];
+        // Bir öğretmenin tek bir günü açılınca zaten %100 çözüldüyse tüm günlerini açmayı ayrıca test etmeye gerek yok
+        if (tr.kind === 'teacher_all' && solvedTeacherIds.has(tr.tid)) {
+          relax.done = idx + 1;
+          continue;
+        }
+        relax.curLabel = tr.label;
+        render();
+
+        const clone = JSON.parse(JSON.stringify(S));
+        // Yalnızca kilitli dersleri koru; açıkları baştan temiz çözsün
+        const lockedOnly = {};
+        for (const [bk, pl] of Object.entries(clone.place || {})) {
+          if (pl && pl.lock) lockedOnly[bk] = pl;
+        }
+        clone.place = lockedOnly;
+        tr.mutate(clone);
+
+        const v3 = EP.stateToV3Project(clone, { mode: 'full', useHints: false });
+        const opts = {
+          mode: 'single',
+          engine: 'ortools',
+          timeLimitSeconds: 3,
+          objectivePriority: S.ui.prio || 'gaps_max',
+          autoFreeDayForOpenTeachers: false,
+          useHints: false,
+          improveMode: false,
+          streamPlacementProgress: false,
+          findPartialOnInfeasible: false,
+          stopWhenComplete: true,
+          autoStopGraceSeconds: 0.1
+        };
+
+        let res = null;
+        if (bridge && typeof bridge.solve === 'function') {
+          res = await bridge.solve(v3, opts);
+        } else if (webApi) {
+          const r = await fetch(`${webApi}?route=solver/solve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.EVRAKPLUS_CSRF || '' },
+            body: JSON.stringify({ project: v3, options: opts })
+          });
+          res = await r.json();
+        }
+
+        if (res && res.bestResult && res.bestResult.evaluation?.validation?.isValid) {
+          found.push({
+            kind: tr.kind,
+            tid: tr.tid || '',
+            day: tr.day != null ? tr.day : -1,
+            ruleId: tr.ruleId || '',
+            lvl: tr.lvl || 'HIGH',
+            label: tr.label,
+            detail: tr.detail
+          });
+          if (tr.kind === 'teacher_day' && tr.tid) solvedTeacherIds.add(tr.tid);
+          if (found.length >= 3) {
+            relax.done = idx + 1;
+            break;
+          }
+        }
+        relax.done = idx + 1;
+      }
+    } catch (_) {}
+
+    running = null;
+    nativeStopMode = null;
+    relax = { run: false, nativeFixes: found };
+    render();
+    toast(found.length
+      ? `✓ ${found.length} adet %100 doğrulanmış kesin çözüm bulundu!`
+      : 'Tekil kısıt denemesi tamamlandı; birden fazla kısıtı birlikte gevşetmeniz gerekiyor.');
+  }
+
   function runRelax() {
+    if ((bridge && typeof bridge.solve === 'function') || webApi) {
+      runNativeRelax();
+      return;
+    }
     const m = EP.buildModel(S);
     const list = S.teachers.map((t, i) => [i, Object.values(t.av || {}).filter(v => v === 1).length]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
     if (!list.length) { toast('Kapalı saati olan öğretmen yok.'); return; }
@@ -4902,13 +5190,44 @@
   let _idlePcTimer = 0;
   let _hasInitialPrecheck = false;
 
+  function computeMenuBadges(hasErrDot) {
+    if (!S) return {};
+    const cCnt = (S.classes || []).length;
+    const tCnt = (S.teachers || []).length;
+    const cards = S.cards || [];
+    const noTCnt = cards.filter(c => !c.teacherId).length;
+    const o = getOcc();
+    const tot = o.m.blocks.length;
+    const un = o.un.length;
+    let tWarn = false;
+    if (tCnt > 0) {
+      const L = getLoads();
+      tWarn = S.teachers.some(t => (L[t.id] || 0) > getOpenTot(t));
+    }
+    return {
+      school: cCnt ? { txt: `${cCnt} Şb`, cls: 'ok' } : null,
+      teachers: tCnt ? { txt: String(tCnt), cls: tWarn ? 'warn' : '' } : null,
+      assignments: cards.length ? (noTCnt ? { txt: `${noTCnt} eksik`, cls: 'warn' } : { txt: '✓', cls: 'ok' }) : null,
+      auto_schedule: hasErrDot === '1'
+        ? { txt: '!', cls: 'err', title: 'Ön kontrolde çakışma var' }
+        : (tot ? (un === 0 ? { txt: `${tot}/${tot} ✓`, cls: 'ok' } : { txt: `${tot - un}/${tot}`, cls: 'warn' }) : null)
+    };
+  }
+
   function updateSideErrDot(hasErrDot) {
     const menuEl = $('#sideMenu');
     if (!menuEl) return;
-    if (!menuEl.firstElementChild || _lastSideMenuKey !== hasErrDot) {
-      _lastSideMenuKey = hasErrDot;
+    const badges = computeMenuBadges(hasErrDot);
+    const bKey = hasErrDot + '|' + Object.entries(badges).map(([k, v]) => v ? `${k}:${v.txt}:${v.cls}` : '').join(',');
+    if (!menuEl.firstElementChild || _lastSideMenuKey !== bKey) {
+      _lastSideMenuKey = bKey;
       const menuGroups = { dashboard: 'Kurulum', auto_schedule: 'Program & Analiz', duty: 'Yönetim & Çıktı', backup_sync: 'Sistem' };
-      menuEl.innerHTML = EP.MENUS.map((m, i) => (menuGroups[m[0]] ? `<div class="menu-grp">${menuGroups[m[0]]}</div>` : '') + `<a href="#${m[0]}" class="${step === m[0] ? 'on' : ''}" data-step="${m[0]}">${menuSvg(m[0])}<i>${i + 1}</i><span>${m[1]}</span>${m[0] === 'auto_schedule' && hasErrDot === '1' ? '<b class="dot" title="Çakışma var"></b>' : ''}</a>`).join('');
+      menuEl.innerHTML = EP.MENUS.map((m, i) => {
+        const b = badges[m[0]];
+        const bHtml = b ? `<b class="mbdg ${b.cls || ''}"${b.title ? ` title="${esc(b.title)}"` : ''}>${esc(b.txt)}</b>` : '';
+        return (menuGroups[m[0]] ? `<div class="menu-grp">${menuGroups[m[0]]}</div>` : '') +
+          `<a href="#${m[0]}" class="${step === m[0] ? 'on' : ''}" data-step="${m[0]}">${menuSvg(m[0])}<i>${i + 1}</i><span>${m[1]}</span>${bHtml}</a>`;
+      }).join('');
     } else {
       menuEl.querySelectorAll('a[data-step]').forEach(el => el.classList.toggle('on', el.dataset.step === step));
     }
@@ -4957,10 +5276,11 @@
     if (sfEl) {
       const mem = isMember();
       const disp = mem ? (authUser.displayName || authUser.username || 'EvrakPlus Üyesi') : 'EvrakPlus Üyeliği';
-      const sfKey = (S.ui.uiStyle === 'modern' ? 'M' : 'C') + '|' + (mem ? '1' : '0') + '|' + disp;
+      const isModFoot = S.ui.uiStyle !== 'classic';
+      const sfKey = (isModFoot ? 'M' : 'C') + '|' + (mem ? '1' : '0') + '|' + disp;
       if (!sfEl.firstElementChild || _lastSideFootKey !== sfKey) {
         _lastSideFootKey = sfKey;
-        if (S.ui.uiStyle === 'modern') {
+        if (isModFoot) {
           const inits = disp.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toLocaleUpperCase('tr')).join('') || 'EP';
           sfEl.innerHTML = `<a href="#account" class="side-prof" data-step="account">
             <span class="side-av">${esc(inits)}</span>
@@ -5028,10 +5348,23 @@
 
     const a = e.target.closest('[data-act]');
     if (!a) return;
-    if (a.tagName === 'A') e.preventDefault();
+    if (a.tagName === 'A' || a.closest('summary')) e.preventDefault();
     const act = a.dataset.act, id = a.dataset.id;
 
     switch (act) {
+      case 'softenConflictingRules': {
+        snap();
+        let chg = 0;
+        for (const r of (S.rules || [])) {
+          const defL = r.type === 'heavy_morning' ? 'PREFERENCE' : (r.type === 'lunch' || r.type === 'pair' || r.type === 'tc_day' || r.type === 'tc_gap' || r.type === 'tc_max_h') ? 'HIGH' : 'HARD';
+          if (r.on && r.type !== 'tclass' && (r.level || defL) === 'HARD' && ['diff', 'lunch', 'tc_day', 'tc_gap', 'tc_max_h', 'heavy_morning', 'pair', 'forbid'].includes(r.type)) {
+            r.level = r.type === 'heavy_morning' ? 'PREFERENCE' : 'HIGH';
+            chg++;
+          }
+        }
+        commit();
+        toast(chg ? `${chg} zorunlu kural Yüksek Öncelik (esnek) düzeyine alındı.` : 'Esnetilecek zorunlu kural bulunamadı.');
+      } break;
       case 'toggleSide':
         S.ui.sideCollapsed = !S.ui.sideCollapsed;
         saveUi();
@@ -5480,27 +5813,32 @@
       } break;
       case 'exactSwapAndPlace':
       case 'exactUnlockSwapAndPlace': {
-        const bid = a.dataset.bid, moveBid = a.dataset.moveBid || a.dataset.movebid;
+        const bid = a.dataset.bid;
         const d1 = Number(a.dataset.d1), p1 = Number(a.dataset.p1);
-        const d2 = Number(a.dataset.d2), p2 = Number(a.dataset.p2);
-        if (!bid || !moveBid || !S.place[moveBid]) break;
+        const movesRaw = a.dataset.moves || '';
+        const moveList = movesRaw
+          ? movesRaw.split(',').filter(Boolean).map(tok => { const [mb, md, mp] = tok.split('@'); return { moveBid: mb, d2: Number(md), p2: Number(mp) }; })
+          : [{ moveBid: a.dataset.moveBid || a.dataset.movebid, d2: Number(a.dataset.d2), p2: Number(a.dataset.p2) }];
+        if (!bid || !moveList.length || moveList.some(m0 => !m0.moveBid || !S.place[m0.moveBid])) break;
         snap();
-        const wasLocked = Boolean(S.place[moveBid].lock);
-        S.place[moveBid] = { d: d2, p: p2, lock: act === 'exactUnlockSwapAndPlace' ? false : wasLocked };
+        for (const m0 of moveList) {
+          const wasLocked = Boolean(S.place[m0.moveBid].lock);
+          S.place[m0.moveBid] = { d: m0.d2, p: m0.p2, lock: act === 'exactUnlockSwapAndPlace' ? false : wasLocked };
+        }
         S.place[bid] = { d: d1, p: p1, lock: false };
         const { bad } = EP.placedCore(S);
-        if (bad.includes(bid) || bad.includes(moveBid)) {
+        if (bad.includes(bid) || moveList.some(m0 => bad.includes(m0.moveBid))) {
           S = restoreUndoSnap(undo.pop());
           commit();
           toast('Tablo değiştiği için kaydırma uygulanamadı; öneriler güncellendi.');
           break;
         }
         commit();
-        toast(`✓ Kesin çözüm uygulandı: engelleyen ders ${GUN[d2] || ''} ${p2 + 1}. derse kaydırıldı ve ders ${GUN[d1] || ''} ${p1 + 1}. derse yerleştirildi.`);
+        toast(`✓ Kesin çözüm uygulandı: ${moveList.length} engelleyen ders kaydırıldı ve ders ${GUN[d1] || ''} ${p1 + 1}. derse yerleştirildi.`);
       } break;
       case 'exactSplitAndPlace': {
         const card = S.cards.find(x => x.id === a.dataset.cid);
-        const origBid = a.dataset.origBid || a.dataset.origbid || '';
+        const origBidSet = new Set(String(a.dataset.origBid || a.dataset.origbid || '').split(',').filter(Boolean));
         const nextPat = a.dataset.pat || '';
         const slotsCode = a.dataset.slots || '';
         if (!card || !nextPat || !slotsCode || EP.patSum(nextPat) !== +card.hours) break;
@@ -5509,7 +5847,7 @@
         const keepPool = [];
         for (let k = 0; k < oldParts.length; k++) {
           const bk = card.id + ':' + k;
-          if (bk !== origBid && S.place[bk]) keepPool.push({ ...S.place[bk], len: oldParts[k] });
+          if (!origBidSet.has(bk) && S.place[bk]) keepPool.push({ ...S.place[bk], len: oldParts[k] });
         }
         const newSlots = slotsCode.split(',').filter(Boolean).map(tok => {
           const [sd, sp, sl] = tok.split(':').map(Number);
@@ -5578,9 +5916,12 @@
         snap();
         if (kind === 'dmax' && t) t.dmax = Math.max(+t.dmax || 1, Number(a.dataset.val) || (+S.school.P || 7));
         else if (kind === 'cmax' && t) t.cmax = 0;
-        else if (kind === 'diff') {
+        else if (kind === 'soften_rule') {
+          const r = (S.rules || []).find(x => x.id === ruleId);
+          if (r) r.level = r.type === 'heavy_morning' ? 'PREFERENCE' : 'HIGH';
+        } else if (kind === 'diff') {
           const r = (S.rules || []).find(x => x.id === ruleId || x.type === 'diff');
-          if (r) r.on = false;
+          if (r) r.level = 'HIGH';
         }
         S.place[bid] = { d: d0, p: p0, lock: false };
         const { bad } = EP.placedCore(S);
@@ -5610,13 +5951,21 @@
             okStep = !EP.placedCore(S).bad.includes(dt.id);
             if (!okStep) delete S.place[dt.id];
           } else if (ac.act === 'exactSwapAndPlace' || ac.act === 'exactUnlockSwapAndPlace') {
-            const prevMove = S.place[dt.moveBid] ? { ...S.place[dt.moveBid] } : null;
-            if (prevMove) {
-              S.place[dt.moveBid] = { d: +dt.d2, p: +dt.p2, lock: ac.act === 'exactUnlockSwapAndPlace' ? false : Boolean(prevMove.lock) };
+            const moveList = dt.moves
+              ? String(dt.moves).split(',').filter(Boolean).map(tok => { const [mb, md, mp] = tok.split('@'); return { moveBid: mb, d2: +md, p2: +mp }; })
+              : [{ moveBid: dt.moveBid, d2: +dt.d2, p2: +dt.p2 }];
+            if (moveList.length && moveList.every(m0 => m0.moveBid && S.place[m0.moveBid])) {
+              const prevMoves = moveList.map(m0 => [m0.moveBid, { ...S.place[m0.moveBid] }]);
+              for (const m0 of moveList) {
+                S.place[m0.moveBid] = { d: m0.d2, p: m0.p2, lock: ac.act === 'exactUnlockSwapAndPlace' ? false : Boolean(S.place[m0.moveBid].lock) };
+              }
               S.place[dt.bid] = { d: +dt.d1, p: +dt.p1, lock: false };
               const bad = EP.placedCore(S).bad;
-              okStep = !bad.includes(dt.bid) && !bad.includes(dt.moveBid);
-              if (!okStep) { S.place[dt.moveBid] = prevMove; delete S.place[dt.bid]; }
+              okStep = !bad.includes(dt.bid) && !moveList.some(m0 => bad.includes(m0.moveBid));
+              if (!okStep) {
+                for (const [mb, pm] of prevMoves) S.place[mb] = pm;
+                delete S.place[dt.bid];
+              }
             }
           } else if (ac.act === 'exactOpenSlotsAndPlace') {
             const tObj = S.teachers.find(x => x.id === dt.tid);
@@ -5625,6 +5974,7 @@
             if (tObj) {
               tObj.av = tObj.av || {};
               for (let k = 0; k < len0; k++) if (tObj.av[d0 + '-' + (p0 + k)] === 1) delete tObj.av[d0 + '-' + (p0 + k)];
+              if (typeof EP.reconcileTeacherFreeDayTarget === 'function') EP.reconcileTeacherFreeDayTarget(S, tObj);
             }
             if (clsObj && Array.isArray(clsObj.closed)) {
               const rm = new Set(Array.from({ length: len0 }, (_, k) => d0 + '-' + (p0 + k)));
@@ -5636,19 +5986,24 @@
           } else if (ac.act === 'exactAssignAndPlace') {
             const cardObj = S.cards.find(x => x.id === dt.cid);
             if (cardObj) {
+              const prevTid = cardObj.teacherId;
               cardObj.teacherId = dt.t;
               S.place[dt.bid] = { d: +dt.d, p: +dt.p, lock: false };
               okStep = !EP.placedCore(S).bad.includes(dt.bid);
-              if (!okStep) delete S.place[dt.bid];
+              if (!okStep) { cardObj.teacherId = prevTid; delete S.place[dt.bid]; }
             }
           } else if (ac.act === 'exactSplitAndPlace') {
             const cardObj = S.cards.find(x => x.id === dt.cid);
             if (cardObj && EP.patSum(dt.pat) === +cardObj.hours) {
+              const origSet = new Set(String(dt.origBid || '').split(',').filter(Boolean));
+              const prevPat = cardObj.pattern, prevBmode = cardObj.bmode, prevBpats = cardObj.bpats ? cardObj.bpats.slice() : undefined;
               const oldP = EP.parsePat(cardObj.pattern, cardObj.hours);
+              const prevPlaces = {};
               const pool = [];
               for (let k = 0; k < oldP.length; k++) {
                 const bk = cardObj.id + ':' + k;
-                if (bk !== dt.origBid && S.place[bk]) pool.push({ ...S.place[bk], len: oldP[k] });
+                if (S.place[bk]) prevPlaces[bk] = { ...S.place[bk] };
+                if (!origSet.has(bk) && S.place[bk]) pool.push({ ...S.place[bk], len: oldP[k] });
               }
               for (const tok of String(dt.slots || '').split(',').filter(Boolean)) {
                 const [sd, sp, sl] = tok.split(':').map(Number);
@@ -5661,12 +6016,25 @@
                 if (idx >= 0) { const it = pool.splice(idx, 1)[0]; S.place[cardObj.id + ':' + nk] = { d: it.d, p: it.p, lock: Boolean(it.lock) }; }
               });
               okStep = !EP.placedCore(S).bad.some(b => b.split(':')[0] === cardObj.id);
+              if (!okStep) {
+                EP.dropPlace(S, cardObj.id);
+                cardObj.pattern = prevPat;
+                if (prevBmode === undefined) delete cardObj.bmode; else cardObj.bmode = prevBmode;
+                if (prevBpats === undefined) delete cardObj.bpats; else cardObj.bpats = prevBpats;
+                for (const [bk, pl0] of Object.entries(prevPlaces)) S.place[bk] = pl0;
+              }
             }
           } else if (ac.act === 'exactRelaxAndPlace') {
             const tObj = S.teachers.find(x => x.id === dt.tid);
             if (dt.kind === 'dmax' && tObj) tObj.dmax = Math.max(+tObj.dmax || 1, +dt.val || (+S.school.P || 7));
             else if (dt.kind === 'cmax' && tObj) tObj.cmax = 0;
-            else if (dt.kind === 'diff') { const r = (S.rules || []).find(x => x.id === dt.ruleId || x.type === 'diff'); if (r) r.on = false; }
+            else if (dt.kind === 'soften_rule') {
+              const r = (S.rules || []).find(x => x.id === dt.ruleId);
+              if (r) r.level = r.type === 'heavy_morning' ? 'PREFERENCE' : 'HIGH';
+            } else if (dt.kind === 'diff') {
+              const r = (S.rules || []).find(x => x.id === dt.ruleId || x.type === 'diff');
+              if (r) r.level = 'HIGH';
+            }
             S.place[dt.bid] = { d: +dt.d, p: +dt.p, lock: false };
             okStep = !EP.placedCore(S).bad.includes(dt.bid);
             if (!okStep) delete S.place[dt.bid];
@@ -5722,6 +6090,23 @@
         commit();
         toast(`${GUN[d0] || ''} günündeki ${n} kilitli dersin kilidi açıldı.`);
       } break;
+      case 'softenRule': {
+        const r = (S.rules || []).find(x => x.id === id);
+        if (!r) break;
+        snap();
+        r.level = a.dataset.lvl || (r.type === 'heavy_morning' ? 'PREFERENCE' : 'HIGH');
+        r.on = true;
+        commit();
+        toast('Kural Zorunlu yerine Esnek seviyeye alındı. Şimdi Baştan Dağıt veya Dağıtılmayanları Dağıt çalıştırabilirsiniz.');
+      } break;
+      case 'increaseRuleMax': {
+        const r = (S.rules || []).find(x => x.id === id);
+        if (!r) break;
+        snap();
+        r.max = Math.max(1, Number(a.dataset.v) || ((+r.max || 2) + 1));
+        commit();
+        toast(`Günlük sınıf azami ders saati sınırı ${r.max} saat olarak güncellendi.`);
+      } break;
       case 'relaxRule': {
         const r = (S.rules || []).find(x => x.id === id);
         if (!r) break;
@@ -5737,6 +6122,35 @@
         card.roomId = '';
         commit();
         toast(`${cName(card.classId)} ${SN(card.subj)} sabit derslik kısıtı kaldırıldı.`);
+      } break;
+      case 'applyNativeRelaxFix': {
+        const fx = relax && Array.isArray(relax.nativeFixes) ? relax.nativeFixes[Number(a.dataset.i)] : null;
+        if (!fx) break;
+        snap();
+        const P = +S.school.P || 7;
+        if (fx.kind === 'teacher_day') {
+          const t = S.teachers.find(x => x.id === fx.tid);
+          if (t && t.av && fx.day >= 0) {
+            for (let p = 0; p < P; p++) if (t.av[fx.day + '-' + p] === 1) delete t.av[fx.day + '-' + p];
+            if (typeof EP.reconcileTeacherFreeDayTarget === 'function') EP.reconcileTeacherFreeDayTarget(S, t);
+          }
+        } else if (fx.kind === 'teacher_all') {
+          const t = S.teachers.find(x => x.id === fx.tid);
+          if (t && t.av) {
+            for (const k of Object.keys(t.av)) if (t.av[k] === 1) delete t.av[k];
+            if (typeof EP.reconcileTeacherFreeDayTarget === 'function') EP.reconcileTeacherFreeDayTarget(S, t);
+          }
+        } else if (fx.kind === 'soften_rule') {
+          const r = (S.rules || []).find(x => x.id === fx.ruleId);
+          if (r) r.level = fx.lvl || 'HIGH';
+        } else if (fx.kind === 'auto_blocks') {
+          S.blkMode = 'auto';
+          EP.syncAll(S, () => true);
+        }
+        relax = null;
+        commit();
+        toast(`✓ Uygulandı (${fx.label}); yeniden dağıtım başlatılıyor…`);
+        runSolve('full');
       } break;
       case 'applyRelaxTeacher': {
         const t = S.teachers.find(x => x.id === id);
@@ -7252,12 +7666,14 @@
       if (tl) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; tl.classList.add('drop-over'); return; }
     }
     if (drag && e.target.closest('td.dtgt,td.dswp')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+    if (drag) showCellReasonTip(e.target && e.target.closest ? e.target.closest('td[data-act="cell"]') : null, e.clientX, e.clientY);
   });
   document.addEventListener('dragleave', e => {
     const tl = e.target.closest && e.target.closest('.tl.drop-over, tr.tsort-row.drop-over');
     if (tl && !tl.contains(e.relatedTarget)) tl.classList.remove('drop-over');
   });
   document.addEventListener('drop', e => {
+    hideCellReasonTip();
     if (dragTeacherSortId) {
       const tsr = e.target.closest && e.target.closest('tr.tsort-row[data-tsort-id]');
       const srcId = dragTeacherSortId;
@@ -7298,8 +7714,72 @@
   });
   document.addEventListener('dragend', () => {
     drag = null; dragCardId = null; dragTeacherSortId = null;
+    hideCellReasonTip();
     document.querySelectorAll('.dtgt,.dswp,.drop-over,.dragging').forEach(x => x.classList.remove('dtgt', 'dswp', 'drop-over', 'dragging'));
   });
+
+  /* Canlı Hücre Engel / Taşıma İpucu (T6: Seçili veya sürüklenen ders neden o hücreye yerleşemiyor?) */
+  const cellTipEl = document.createElement('div');
+  cellTipEl.id = 'cellTip';
+  document.body.appendChild(cellTipEl);
+  let _tipCoreCache = { rev: -1, id: '', core: null, ed: null };
+  function hideCellReasonTip() {
+    if (cellTipEl.style.display !== 'none') cellTipEl.style.display = 'none';
+  }
+  function getTipActiveCtx() {
+    const activeId = drag ? drag.id : sel;
+    if (!activeId || !S || running || bulkMode) return null;
+    if (_tipCoreCache.rev === dataRev && _tipCoreCache.id === activeId && _tipCoreCache.core) return _tipCoreCache;
+    const ed = drag ? drag.ed : EP.editInfoFor(S, activeId);
+    if (!ed) return null;
+    const { m, c } = EP.placedCore(S);
+    if (ed.from >= 0) c.unplace(ed.i);
+    _tipCoreCache = { rev: dataRev, id: activeId, core: c, m, ed, off: drag ? (drag.off || 0) : 0 };
+    return _tipCoreCache;
+  }
+  function showCellReasonTip(td, cx, cy) {
+    if (!td) { hideCellReasonTip(); return; }
+    const ctx = getTipActiveCtx();
+    if (!ctx) { hideCellReasonTip(); return; }
+    const { ed, core, m } = ctx;
+    const off = drag ? (drag.off || 0) : 0;
+    const b = m.blocks[ed.i];
+    if (!b) { hideCellReasonTip(); return; }
+    const cid = S.classes[b.c] && S.classes[b.c].id;
+    const tid = b.t >= 0 && S.teachers[b.t] ? S.teachers[b.t].id : null;
+    const ent = td.dataset.ent;
+    if (ent !== cid && ent !== tid) { hideCellReasonTip(); return; }
+    const bid = td.dataset.id || '';
+    if (bid === ctx.id) { hideCellReasonTip(); return; }
+    const P = +S.school.P || 7;
+    const [d, pRaw] = (td.dataset.key || '0-0').split('-').map(Number);
+    const p0 = pRaw - off;
+    let txt = '';
+    if (bid && ed.sw.has(bid)) {
+      txt = '⇄ Yer değiştirilebilir (tüm kurallara uygun)';
+    } else if (!bid && p0 >= 0 && ed.tg.has(d * P + p0)) {
+      txt = `✓ Uygun boş yer (${GUN[d]} ${p0 + 1}${b.len > 1 ? '–' + (p0 + b.len) : ''}. ders)`;
+    } else if (p0 < 0 || p0 + b.len > P) {
+      txt = `⛔ ${b.len} saatlik blok gün sınırına sığmıyor`;
+    } else {
+      const why = EP.whyAt(S, m, core, ed.i, d * P + p0);
+      txt = why ? `⛔ Yerleşmez: ${why}` : (bid ? '⛔ Bu saatteki dersle karşılıklı takas uygun değil' : '');
+    }
+    if (!txt) { hideCellReasonTip(); return; }
+    cellTipEl.textContent = txt;
+    cellTipEl.style.display = 'block';
+    const maxL = window.innerWidth - 325;
+    cellTipEl.style.left = Math.max(8, Math.min(maxL, cx + 14)) + 'px';
+    cellTipEl.style.top = Math.max(8, cy + 16) + 'px';
+  }
+  document.addEventListener('mousemove', e => {
+    if ((!sel && !drag) || running || bulkMode) { hideCellReasonTip(); return; }
+    const td = e.target && e.target.closest ? e.target.closest('td[data-act="cell"]') : null;
+    if (!td) { hideCellReasonTip(); return; }
+    showCellReasonTip(td, e.clientX, e.clientY);
+  });
+  document.addEventListener('scroll', hideCellReasonTip, true);
+  document.addEventListener('mousedown', hideCellReasonTip, true);
 
   /* Toplu Kilit Seçimi sürükleyerek tarama (click-and-drag seçim) */
   function markBulkDom(bid, on) {
