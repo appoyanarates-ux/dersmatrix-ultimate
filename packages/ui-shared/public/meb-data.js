@@ -653,7 +653,7 @@
     ['subjects', 'Dersler ve Bloklar'],
     ['assignments', 'Ders Görevlendirmeleri'],
     ['constraints', 'Kural ve Kısıt Yönetimi'],
-    ['auto_schedule', 'Dağıtım ve Program'],
+    ['auto_schedule', 'Ders Dağıtımı'],
     ['timetables', 'Haftalık Ders Programları'],
     ['analytics', 'Analiz ve İstatistikler'],
     ['duty', 'Okul Nöbeti'],

@@ -1127,7 +1127,11 @@ body{margin:0;background:#fff}.doc{width:auto!important;min-height:0!important;p
       <div class="tabs" style="padding:3px">${zoomBtns.map(([v, l]) => `<button type="button" data-act="repZoom" data-v="${v}" class="${zVal === v ? 'on' : ''}" style="min-height:30px;padding:0 10px;font-size:12px">${l}</button>`).join('')}</div>
     </div>`;
     const zStyle = zVal === 'fit' ? '' : ` style="zoom:${(+zVal || 100) / 100}"`;
-    return head + tabs + sets + waCard + `<div class="row" style="margin-bottom:12px">${ctl}</div>` + extraCard + zBar + `<div class="paperwrap" data-rep-zoom="${EP.esc(zVal)}"><div class="paperzoom"${zStyle}>${prev}</div></div>`;
+    // Dikey belgelerde ayarlar yanda durur, önizleme ilk ekranda başlar; yatay çarşaflarda önizleme tam genişlik kullanır
+    return head + tabs + `<div class="rep ${tab === 'cs' || tab === 'ts' ? 'rep-wide' : ''}">
+      <div class="rep-main"><div class="rep-bar"><div class="row">${ctl}</div>${zBar}</div>${extraCard}<div class="paperwrap" data-rep-zoom="${EP.esc(zVal)}"><div class="paperzoom"${zStyle}>${prev}</div></div></div>
+      <aside class="rep-side">${sets}${waCard}</aside>
+    </div>`;
   }
 
   /* Sıfır bağımlılıklı PKZIP (store / UTF-8) arşiv üretici — Web toplu WhatsApp PNG ZIP indirme */
