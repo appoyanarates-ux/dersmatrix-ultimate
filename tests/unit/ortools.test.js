@@ -516,3 +516,30 @@ test('OR-Tools CP-SAT: haftası tam dolu (35/35) 24 şubeli okul 2 iş parçacı
   assert.equal(res.evaluation.validation.isValid, true, `Tam dağıtım bekleniyordu, durum: ${res.status}`);
   assert.equal(res.evaluation.validation.metrics.assignedBlocks, input.blocks.length);
 });
+
+test('OR-Tools CP-SAT: tam dolu ve tam dağıtımı imkânsız okulda çözümsüzlük kanıtlanmalı, önerilen değişiklik programı gerçekten tamamlamalı', async () => {
+  // 2 sınıf × 2 gün × 2 saat (hepsi dolu). 2. gün yalnızca A açık: iki sınıfa aynı anda giremez; B veya C'nin 2. günü açılmalı.
+  const p = createBlankProject({ school: { name: 'İmkânsız Okul', daysPerWeek: 2, periodsPerDay: 2 } });
+  const closed2 = { '1-0': 1, '1-1': 1 };
+  p.teachers.push(
+    { id: 'A', name: 'A', branch: 'X', dmax: 2, wmax: 30, av: {} },
+    { id: 'B', name: 'B', branch: 'X', dmax: 2, wmax: 30, av: { ...closed2 } },
+    { id: 'C', name: 'C', branch: 'X', dmax: 2, wmax: 30, av: { ...closed2 } }
+  );
+  p.classes.push({ id: 'c1', name: '5/A', grade: 5, dmax: 2, closed: [] }, { id: 'c2', name: '5/B', grade: 5, dmax: 2, closed: [] });
+  const add = (id, classId, subjectKey, teacherId) => p.assignments.push({ id, classId, subjectKey, hours: 2, pattern: '2', teacherId, kind: 'zorunlu' });
+  add('a1', 'c1', 'TRK', 'A'); add('a2', 'c1', 'MAT', 'B'); add('a3', 'c2', 'FEN', 'C'); add('a4', 'c2', 'ING', 'B');
+
+  const res = await new OrToolsAdapter().solve(buildSolverInput(p, { timeLimitSeconds: 20, findPartialOnInfeasible: true, findVerifiedFixes: true, stopWhenComplete: true, numWorkers: 2 }));
+  assert.equal(res.status, SolverStatus.INFEASIBLE);
+  assert.equal(res.infeasibleDiagnostics.provenInfeasible, true);
+  const fixes = res.infeasibleDiagnostics.verifiedFixes.filter(f => f.kind === 'teacher_day');
+  assert.ok(fixes.length > 0, 'En az bir doğrulanmış değişiklik bulunmalı');
+  for (const f of fixes) {
+    const q = JSON.parse(JSON.stringify(p));
+    const t = q.teachers.find(x => x.id === f.teacherId);
+    for (const per of f.periods) delete t.av[`${f.day}-${per}`];
+    const r2 = await new OrToolsAdapter().solve(buildSolverInput(q, { timeLimitSeconds: 10, stopWhenComplete: true, numWorkers: 2 }));
+    assert.equal(r2.evaluation.validation.isValid, true, `${f.teacherId} için önerilen değişiklik programı tamamlamalı`);
+  }
+});

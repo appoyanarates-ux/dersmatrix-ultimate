@@ -52,6 +52,39 @@
   let isUntouchedDemo = false;
   let bootSolveRunning = false;
   let lastInfeasibleDiag = null;
+  let lastInfeasibleHash = '';
+  /* Tanı yalnızca üretildiği ayarlar için geçerlidir; ayar değişince gösterilmez */
+  function diagHash() {
+    const locks = Object.keys(S.place || {}).filter(k => S.place[k] && S.place[k].lock).sort().map(k => `${k}@${S.place[k].d}-${S.place[k].p}`).join(',');
+    return (typeof EP.scheduleInputHash === 'function' ? EP.scheduleInputHash(S) : '') + '|' + (S.blkMode || '') + '|' + locks;
+  }
+  function activeDiag() {
+    if (!lastInfeasibleDiag) return null;
+    return diagHash() === lastInfeasibleHash ? lastInfeasibleDiag : null;
+  }
+  function setInfeasibleDiag(diag) {
+    lastInfeasibleDiag = diag || null;
+    lastInfeasibleHash = diag ? diagHash() : '';
+  }
+  /* Motorun tüm programı çözerek doğruladığı tek değişiklikleri "Uygula ve Dağıt" listesine çevirir */
+  function verifiedFixList(diag) {
+    const ruleNames = { subject_diff_days: 'Farklı gün kuralı', block_no_across_lunch: 'Öğle arası blok koruması', teacher_class_diff_days: 'Aynı sınıfa günde tek giriş', teacher_class_no_adjacent: 'Aynı sınıfta iki ayrı ders art arda gelmesin', teacher_class_daily_max_hours: 'Günlük azami ders saati', heavy_subjects_morning: 'Ana dersleri sabaha önceliklendir', subject_pair_diff_day: 'Aynı gün olmasın', subject_forbid_periods: 'Saat yasağı' };
+    const out = [];
+    for (const f of (diag && diag.verifiedFixes) || []) {
+      if (f.kind === 'teacher_day') {
+        const t = S.teachers.find(x => x.id === f.teacherId);
+        if (!t) continue;
+        const dn = GUN[f.day] || `Gün ${f.day + 1}`;
+        if (Number.isInteger(f.singlePeriod)) out.push({ kind: 'teacher_hour', tid: t.id, day: f.day, period: f.singlePeriod, label: `${t.name} · yalnızca ${dn} ${f.singlePeriod + 1}. dersi aç`, detail: `Tek saat açmak yetiyor. ${dn} gününün tamamını açarsanız motor daha rahat çalışır.` });
+        out.push({ kind: 'teacher_day', tid: t.id, day: f.day, label: `${t.name} · ${dn} gününü aç (+${(f.periods || []).length} saat)`, detail: 'Bu tek değişiklikle tüm dersler yerleşiyor.' });
+      } else if (f.kind === 'soften_rule' && (S.rules || []).some(r => r.id === f.ruleId)) {
+        out.push({ kind: 'soften_rule', ruleId: f.ruleId, lvl: 'HIGH', label: `“${ruleNames[f.ruleType] || 'Zorunlu kural'}” kuralını Yüksek Öncelik (esnek) yap`, detail: 'Kapalı günlere dokunmadan tüm dersler yerleşiyor; kural bazı derslerde bozulabilir.' });
+      } else if (f.kind === 'unlock_all') {
+        out.push({ kind: 'unlock_all', label: 'Kilitli derslerin kilidini aç', detail: 'Kilitli dersler kaydırılabildiğinde tüm dersler yerleşiyor.' });
+      }
+    }
+    return out;
+  }
 
   /* ---------- Canlı ve Birbirinden Belirgin Ders Renkleri & Hızlı Render Önbelleği ---------- */
   let SK = [];
@@ -134,7 +167,18 @@
     return _rc.freeDayCtx;
   }
   function getOcc() { ensureRenderCache(); if (!_rc.occ) _rc.occ = EP.occ(S); return _rc.occ; }
-  function getPrecheck() { ensureRenderCache(); if (!_rc.precheck) _rc.precheck = EP.precheck(S); return _rc.precheck; }
+  function getPrecheck() {
+    ensureRenderCache();
+    if (!_rc.precheck) _rc.precheck = EP.precheck(S);
+    const dg = activeDiag();
+    if (!dg || !dg.provenInfeasible) return _rc.precheck;
+    return [{
+      lvl: 'err',
+      msg: 'Bu ayarlarla tüm derslerin yerleştiği bir program yok. Motor bunu tüm olasılıkları eleyerek kanıtladı; yeniden dağıtmak sonucu değiştirmez.',
+      sug: (dg.verifiedFixes || []).length ? 'Çözüm Önerileri’nde, tek başına tüm programı tamamlayan doğrulanmış değişiklikler listelendi.' : 'Kapalı gün/saatlerden veya Zorunlu kurallardan birkaçını birlikte esnetin.',
+      go: 'teachers'
+    }, ..._rc.precheck];
+  }
   function getLoads() { ensureRenderCache(); if (!_rc.loads) _rc.loads = EP.loads(S); return _rc.loads; }
   function getOpenMap() {
     ensureRenderCache();
@@ -162,10 +206,11 @@
   }
   function getUnplacedSug() {
     ensureRenderCache();
-    const key = lastInfeasibleDiag ? 'diag' : 'plain';
+    const dg = activeDiag();
+    const key = dg ? 'diag' : 'plain';
     if (!_rc.unplacedSug || _rc.unplacedSugKey !== key) {
       _rc.unplacedSugKey = key;
-      _rc.unplacedSug = typeof EP.analyzeUnplacedSuggestions === 'function' ? EP.analyzeUnplacedSuggestions(S, lastInfeasibleDiag) : null;
+      _rc.unplacedSug = typeof EP.analyzeUnplacedSuggestions === 'function' ? EP.analyzeUnplacedSuggestions(S, dg) : null;
     }
     return _rc.unplacedSug;
   }
@@ -741,7 +786,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '2.9.15';
+  const APP_VER = (bridge && bridge.appVersion) || '2.9.16';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -3331,6 +3376,7 @@
   }
 
   function relaxHtml() {
+    if (relax && relax.hash && relax.hash !== diagHash()) relax = null; // ayar değişti; eski deneme sonucu geçersiz
     if (!relax) return '';
     if (relax.run) {
       return `<div class="sug" style="margin-top:6px"><b>Otomatik deneme sürüyor:</b> ${relax.done || 0}/${relax.total} aday test edildi${relax.curLabel ? ` · <i>${esc(relax.curLabel)}</i>` : ''}…</div>`;
@@ -3568,7 +3614,7 @@
       if (!df) return '';
       return `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)">
         ${df.address ? `<div class="addr-badge">📍 Adres: ${esc(df.address)}</div>` : ''}
-        <div class="small" style="margin-top:4px;color:${df.guaranteed ? 'var(--ok)' : 'var(--ink)'};font-weight:600">${df.guaranteed ? '✓ ' : ''}${esc(df.impact || df.detail)}</div>
+        <div class="small" style="margin-top:4px;color:${df.guaranteed && df.scope !== 'single' ? 'var(--ok)' : 'var(--ink)'};font-weight:600">${df.guaranteed ? '✓ ' : ''}${esc(df.impact || df.detail)}</div>
         ${df.actions && df.actions.length ? `<div class="row" style="gap:6px;margin-top:5px;flex-wrap:wrap">${renderSugActionButtons(df.actions)}</div>` : ''}
       </div>`;
     };
@@ -3604,7 +3650,7 @@
         <div class="diag" style="gap:6px">${g.items.map(en => `<div class="msg warn" style="padding:8px 10px"><span class="ic">!</span><div>
           <b><span class="tag ${colorOf(en.cd.subj)}">${esc(SS(en.cd.subj))}</span> ${esc(SN(en.cd.subj))} · ${en.len} sa</b>
           <span class="small muted"> — ${esc(en.t ? en.t.name : 'Öğretmen atanmamış')}</span>
-          ${en.df && en.df.guaranteed ? '<span class="guar-badge">✓ Kesin Çözüm</span>' : ''}
+          ${en.df && en.df.guaranteed && en.df.scope !== 'single' ? '<span class="guar-badge">✓ Kesin Çözüm</span>' : ''}
           <div class="sug">${en.msg}</div>
           ${renderInlineFix(en)}
           <div class="row small" style="gap:12px;margin-top:4px">${en.links.join('')}</div>
@@ -3622,14 +3668,14 @@
         </div>
         <div class="diag" style="gap:6px">${g.items.map(en => `<div class="msg warn" style="padding:8px 10px"><span class="ic">!</span><div>
           <b>${esc(en.cls.name)}</b> · <span class="tag ${colorOf(en.cd.subj)}">${esc(SS(en.cd.subj))}</span> <b>${esc(SN(en.cd.subj))} · ${en.len} sa</b>
-          ${en.df && en.df.guaranteed ? '<span class="guar-badge">✓ Kesin Çözüm</span>' : ''}
+          ${en.df && en.df.guaranteed && en.df.scope !== 'single' ? '<span class="guar-badge">✓ Kesin Çözüm</span>' : ''}
           <div class="sug">${en.msg}</div>
           ${renderInlineFix(en)}
           <div class="row small" style="gap:12px;margin-top:4px">${en.links.join('')}</div>
         </div><span></span></div>`).join('')}</div>
       </div>`).join('')}</div>`;
     } else {
-      body = `<div class="diag">${entries.map(en => `<div class="msg warn"><span class="ic">!</span><div><b>${esc(en.cls.name)} · <span class="tag ${colorOf(en.cd.subj)}">${esc(SS(en.cd.subj))}</span> ${esc(SN(en.cd.subj))} · ${en.len} saat</b> <span class="small muted">${esc(en.t ? en.t.name : 'öğretmen yok')}</span>${en.df && en.df.guaranteed ? '<span class="guar-badge">✓ Kesin Çözüm</span>' : ''}<div class="sug">${en.msg}</div>${renderInlineFix(en)}<div class="row small" style="gap:14px;margin-top:6px">${en.links.join('')}</div></div><span></span></div>`).join('')}</div>`;
+      body = `<div class="diag">${entries.map(en => `<div class="msg warn"><span class="ic">!</span><div><b>${esc(en.cls.name)} · <span class="tag ${colorOf(en.cd.subj)}">${esc(SS(en.cd.subj))}</span> ${esc(SN(en.cd.subj))} · ${en.len} saat</b> <span class="small muted">${esc(en.t ? en.t.name : 'öğretmen yok')}</span>${en.df && en.df.guaranteed && en.df.scope !== 'single' ? '<span class="guar-badge">✓ Kesin Çözüm</span>' : ''}<div class="sug">${en.msg}</div>${renderInlineFix(en)}<div class="row small" style="gap:14px;margin-top:6px">${en.links.join('')}</div></div><span></span></div>`).join('')}</div>`;
     }
 
     const sugHtml = S.ui.dtool === 'sug' ? '' : suggestionsPanelHtml(o, 0, false);
@@ -3663,14 +3709,14 @@
           </div>
         </div>
         ${errs ? `<div class="diag" style="margin-top:10px">${diagHtml()}</div>` : ''}
-        ${relax ? `<div class="msg info" style="margin-top:10px"><span class="ic">?</span><div><b>Otomatik Deneme Sonucu</b>${relaxHtml()}</div><span></span></div>` : ''}
+        ${relaxHtml() ? `<div class="msg info" style="margin-top:10px"><span class="ic">?</span><div><b>Programı Tamamlayan Değişiklikler</b>${relaxHtml()}</div><span></span></div>` : ''}
       </div>`;
     }
 
     const directList = Array.isArray(sug.directFixes) ? sug.directFixes : [];
     const guarCnt = directList.filter(x => x.guaranteed).length;
     const sugTabs = [
-      ['direct', '★ Kesin Çözümler (Tam Adresli)', directList],
+      ['direct', sug.coversAll ? '★ Kesin Çözümler (Tam Adresli)' : 'Ders Ders Öneriler (Tam Adresli)', directList],
       ['teacher', 'Öğretmen Bazında', sug.byTeacher],
       ['class', 'Sınıf Bazında', sug.byClass],
       ['day', 'Gün Bazında', sug.byDay],
@@ -3682,17 +3728,18 @@
 
     const sugCards = curList.length
       ? `<div class="diag" style="gap:8px">${curList.map(item => {
-          const sev = item.guaranteed ? 'ok' : (item.severity || 'info');
+          const full = item.guaranteed && item.scope !== 'single';
+          const sev = full ? 'ok' : item.guaranteed ? 'info' : (item.severity || 'info');
           const ic = item.guaranteed ? '✓' : (item.severity === 'err' ? '!' : item.severity === 'warn' ? '!' : '★');
           return `<div class="msg ${sev}" style="align-items:flex-start"><span class="ic">${ic}</span><div>
-            <div><b>${esc(item.title)}</b>${item.guaranteed ? '<span class="guar-badge">✓ KESİN ÇÖZÜM · Doğrulandı</span>' : ''}</div>
+            <div><b>${esc(item.title)}</b>${full ? '<span class="guar-badge">✓ KESİN ÇÖZÜM · Doğrulandı</span>' : item.guaranteed ? '<span class="tag">Yalnızca bu ders için</span>' : ''}</div>
             ${item.address ? `<div><span class="addr-badge">📍 Tam Adres: ${esc(item.address)}</span></div>` : ''}
             <div class="sug" style="margin-top:4px">${esc(item.detail)}</div>
-            ${item.impact ? `<div class="small" style="margin-top:3px;font-weight:${item.guaranteed ? '700' : '500'};color:${item.guaranteed ? 'var(--ok)' : 'var(--mute)'}">${esc(item.impact)}</div>` : ''}
+            ${item.impact ? `<div class="small" style="margin-top:3px;font-weight:${full ? '700' : '500'};color:${full ? 'var(--ok)' : 'var(--mute)'}">${esc(item.impact)}</div>` : ''}
             ${item.actions && item.actions.length ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${renderSugActionButtons(item.actions)}</div>` : ''}
           </div><span></span></div>`;
         }).join('')}</div>`
-      : `<p class="small muted" style="padding:8px 2px">Bu kategoride ek engel tespit edilmedi. “★ Kesin Çözümler (Tam Adresli)” sekmesini veya “Otomatik Deneme ile Çözüm Bul” düğmesini kullanabilirsiniz.</p>`;
+      : `<p class="small muted" style="padding:8px 2px">Bu kategoride ek engel tespit edilmedi. İlk sekmeyi veya “Otomatik Deneme ile Çözüm Bul” düğmesini kullanabilirsiniz.</p>`;
 
     const totBlocks = o.m.blocks.length;
     const placedCnt = totBlocks - o.un.length;
@@ -3710,19 +3757,23 @@
     return `<div class="card" id="sugBox" style="background:var(--soft);border:1.5px solid light-dark(#059669,#34d399);padding:14px 16px;margin:${isTop ? '0 0 12px' : '12px 0 14px'}">
       <div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div>
-          <h3 style="font-size:15px">Dağıtılamayan Dersler İçin Tam Adresli Kesin Çözümler · ${sug.totalUnplaced} blok (${sug.totalHours} saat)${guarCnt ? ` · ${guarCnt} doğrulanmış anında çözüm` : ''}</h3>
-          <p class="small muted" style="margin-top:3px">Her yerleşmeyen ders için <b>📍 Tam Adres</b> (Menü → Öğretmen/Şube → Gün ve Saat) ve kurallara göre simüle edilip doğrulanmış <b>✓ Kesin Çözüm</b> üretildi. Tek tıkla doğrudan uygulayıp yerleştirebilirsiniz.</p>
+          <h3 style="font-size:15px">Dağıtılamayan Dersler İçin Çözümler · ${sug.totalUnplaced} blok (${sug.totalHours} saat)</h3>
+          <p class="small muted" style="margin-top:3px">${sug.provenInfeasible
+            ? '<b>Bu ayarlarla tüm dersleri yerleştirmek mümkün değil (kanıtlandı).</b> Aşağıdaki doğrulanmış değişikliklerden biri tüm programı tamamlar. Ders ders öneriler yalnızca tek bir dersi yerleştirir.'
+            : sug.coversAll
+              ? 'Yerleşmeyen her ders için doğrulanmış bir yer bulundu; hepsi uygulanınca program tamamlanır.'
+              : 'Ders ders öneriler yalnızca kendi dersini yerleştirir. Tüm programı tamamlayan değişikliği bulmak için <b>Otomatik Deneme</b>’yi kullanın.'}</p>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap">
-          ${guarCnt > 0 && !notSolvedYet ? `<button class="btn sm pri" data-act="applyAllExactFixes" ${running ? 'disabled' : ''} title="Doğrulanmış kesin çözümleri sırayla uygulayıp yerleşmeyen dersleri anında tabloya yerleştirir">✓ Kesin Çözümleri Tek Tıkla Uygula (${guarCnt})</button>` : ''}
-          <button class="btn sm ${guarCnt && !notSolvedYet ? '' : 'pri'}" data-act="relax" ${running ? 'disabled' : ''} title="OR-Tools CP-SAT ile kapalı günleri, zorunlu kuralları ve blok bölmeyi tek tek test ederek tüm programı %100 çözen en küçük değişikliği bulur">Otomatik Deneme ile Çözüm Bul</button>
+          ${guarCnt > 0 && sug.coversAll && !notSolvedYet ? `<button class="btn sm pri" data-act="applyAllExactFixes" ${running ? 'disabled' : ''} title="Doğrulanmış kesin çözümleri sırayla uygulayıp yerleşmeyen dersleri anında tabloya yerleştirir">✓ Kesin Çözümleri Tek Tıkla Uygula (${guarCnt})</button>` : ''}
+          <button class="btn sm ${guarCnt && sug.coversAll && !notSolvedYet ? '' : 'pri'}" data-act="relax" ${running ? 'disabled' : ''} title="OR-Tools CP-SAT ile kapalı günleri, zorunlu kuralları ve blok bölmeyi tek tek test ederek tüm programı %100 çözen en küçük değişikliği bulur">Otomatik Deneme ile Çözüm Bul</button>
           <button class="btn sm" data-act="fill" ${running ? 'disabled' : ''}>Dağıtılmayanları Dağıt</button>
           <button class="btn sm" data-act="solve" ${running ? 'disabled' : ''}>Baştan Dağıt</button>
         </div>
       </div>
       ${notSolvedBanner}
       ${precheckErrBanner}
-      ${relax ? `<div class="msg info" style="margin-top:10px"><span class="ic">?</span><div><b>Otomatik Deneme Sonucu</b>${relaxHtml()}</div><span></span></div>` : ''}
+      ${relaxHtml() ? `<div class="msg info" style="margin-top:10px"><span class="ic">?</span><div><b>Programı Tamamlayan Değişiklikler</b>${relaxHtml()}</div><span></span></div>` : ''}
       <div class="tabs" style="margin:10px 0 10px;display:inline-flex;flex-wrap:wrap">
         ${sugTabs.map(([k, lbl, arr]) => `<button data-act="sugTab" data-v="${k}" class="${curSugTab === k ? 'on' : ''}">${lbl} (${arr.length})</button>`).join('')}
       </div>
@@ -4263,7 +4314,7 @@
       ? `${live.baseQuality} → `
       : '';
     const qTxt = live.qualityScore != null
-      ? `${qPrefix}${live.qualityScore}/100${live.solutionsFound ? ` (#${live.solutionsFound})` : ''}${live.optimalityGap === 0 ? ' · Optimal' : ''}`
+      ? `${qPrefix}${live.qualityScore}/100${live.solutionsFound ? ` (#${live.solutionsFound})` : ''}${live.optimalityGap === 0 && live.qualityScore > 0 ? ' · Optimal' : ''}`
       : (pl < (live.total || 0) ? `Bloklar yerleştiriliyor (%${Math.round(100 * pl / tot)})…` : 'Optimize ediliyor…');
     set('kNd', qTxt);
     set('kMs', fmtMs(live.ms));
@@ -4363,6 +4414,7 @@
         autoImproveStop: Boolean(isAutoTime && isImprove),
         streamPlacementProgress: !isImprove || plNow < tot,
         findPartialOnInfeasible: true,
+        findVerifiedFixes: kind === 'full',
         stopWhenComplete: isFill ? true : stopWhenComplete,
         autoStopGraceSeconds: 1.2
       };
@@ -4494,13 +4546,22 @@
         toast(`Program ${fmtMs(S.last.ms)} içinde hazırlandı: ${count}/${finalTot} blok, kalite ${score}/100.` + (stopWhenComplete && count >= finalTot && hardV === 0 ? ' (Otomatik bitirildi)' : ''));
       } else {
         // Tam çözüm bulunamadıysa OR-Tools'un bulduğu en yüksek geçerli kısmi yerleşimi (yoksa ara çözüm/yerel yedek) işle
-        lastInfeasibleDiag = res.infeasibleDiagnostics || (best && best.infeasibleDiagnostics) || null;
+        const diagRes = res.infeasibleDiagnostics || (best && best.infeasibleDiagnostics) || null;
         const partialPl = (res.partialPlacements && Object.keys(res.partialPlacements).length > 0)
           ? res.partialPlacements
           : (best && best.partialPlacements && Object.keys(best.partialPlacements).length > 0)
             ? best.partialPlacements
             : live.bestPlacements;
         applyMaxFinishPartial(partialPl, res.elapsedMs || (Date.now() - t0), best?.chosenPatterns, v3Proj);
+        setInfeasibleDiag(diagRes);
+        if (diagRes && diagRes.provenInfeasible) {
+          if (Array.isArray(diagRes.verifiedFixes)) relax = { run: false, nativeFixes: verifiedFixList(diagRes), hash: diagHash() };
+          if (S.last) S.last.note = 'Bu ayarlarla tam dağıtım mümkün değil (kanıtlandı)';
+          S.ui.dtool = 'sug';
+          save();
+          toast('Bu ayarlarla tüm dersler yerleşemiyor (kanıtlandı). Programı tamamlayan değişiklikler Çözüm Önerileri’nde.');
+        }
+        render();
       }
     } catch (err) {
       clearInterval(timer);
@@ -5940,7 +6001,7 @@
         snap();
         let applied = 0;
         for (let stepIdx = 0; stepIdx < beforeUn; stepIdx++) {
-          const curSug = EP.analyzeUnplacedSuggestions(S, lastInfeasibleDiag);
+          const curSug = EP.analyzeUnplacedSuggestions(S, activeDiag());
           const topGuar = (curSug.directFixes || []).find(f => f.guaranteed && f.actions && f.actions[0]);
           if (!topGuar) break;
           const ac = topGuar.actions[0];
@@ -6134,6 +6195,14 @@
             for (let p = 0; p < P; p++) if (t.av[fx.day + '-' + p] === 1) delete t.av[fx.day + '-' + p];
             if (typeof EP.reconcileTeacherFreeDayTarget === 'function') EP.reconcileTeacherFreeDayTarget(S, t);
           }
+        } else if (fx.kind === 'teacher_hour') {
+          const t = S.teachers.find(x => x.id === fx.tid);
+          if (t && t.av) {
+            delete t.av[fx.day + '-' + fx.period];
+            if (typeof EP.reconcileTeacherFreeDayTarget === 'function') EP.reconcileTeacherFreeDayTarget(S, t);
+          }
+        } else if (fx.kind === 'unlock_all') {
+          for (const k of Object.keys(S.place || {})) if (S.place[k] && S.place[k].lock) S.place[k].lock = false;
         } else if (fx.kind === 'teacher_all') {
           const t = S.teachers.find(x => x.id === fx.tid);
           if (t && t.av) {

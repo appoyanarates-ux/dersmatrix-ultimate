@@ -1860,3 +1860,29 @@ test('D1-D5 & T2: fill_flex preserveHintsWeight, dual-shift lunch exemption, tcl
   assert.equal(resFlex.placements['cTrk:0'].period, 0);
   assert.equal(resFlex.placements['cMuz:0'].period, 2);
 });
+
+test('Ders bazlı öneriler: tüm program tamamlanmıyorsa "kesin çözüm" sayılmamalı, sıfır paylı gün uyarılmalı', () => {
+  const EP = loadUiNamespace();
+  const S = EP.demo(false);
+  const first = EP.analyzeUnplacedSuggestions(S, { provenInfeasible: true, verifiedFixes: [] });
+  assert.equal(first.provenInfeasible, true);
+  assert.equal(first.coversAll, false);
+  const guaranteed = first.directFixes.filter(f => f.guaranteed);
+  assert.ok(guaranteed.length > 0);
+  for (const f of guaranteed) {
+    assert.equal(f.scope, 'single');
+    assert.ok(!/KESİN ÇÖZÜM/.test(f.impact) && !/Kesin Çözüm/.test(f.title), f.title);
+  }
+
+  // Bir günde açık öğretmen sayısını şube sayısına eşitle: hiç pay kalmamalı ve uyarı üretilmeli
+  const P = +S.school.P, load = {};
+  S.cards.forEach(c => { load[c.teacherId] = (load[c.teacherId] || 0) + +c.hours; });
+  S.classes.forEach(c => { c.closed = []; });
+  const hours = Object.fromEntries(S.classes.map(c => [c.id, S.cards.filter(x => x.classId === c.id).reduce((a, x) => a + +x.hours, 0)]));
+  if (S.classes.every(c => hours[c.id] === +S.school.D * P)) {
+    const rich = S.teachers.filter(t => (load[t.id] || 0) >= P);
+    S.teachers.forEach(t => { t.av = {}; t.dmax = P; });
+    S.teachers.filter(t => !rich.slice(0, S.classes.length).includes(t)).forEach(t => { for (let p = 0; p < P; p++) t.av['4-' + p] = 1; });
+    assert.ok(EP.precheck(S).some(x => x.tight), 'Sıfır paylı gün uyarısı bekleniyordu');
+  }
+});

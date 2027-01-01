@@ -1713,7 +1713,117 @@ def solve_max_partial(data, partial_time_limit=2.5, emit_live=False, seed_placem
     return partial_placements, zero_candidates
 
 
-def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
+def _add_full_slot_cuts(model, data, class_slot_vars, teacher_slot_vars):
+    """
+    Haftalik ders saati acik saatine esit olan sinif/ogretmenin hicbir acik saati bos kalamaz.
+    Bu bilgi modele acikca verilince tam dolu okullarda cozum (veya cozumsuzluk kaniti) cok hizlanir.
+    """
+    school = data["school"]
+    D = int(school["daysPerWeek"])
+    P = int(school["periodsPerDay"])
+    class_hours = defaultdict(int)
+    teacher_hours = defaultdict(int)
+    grouped = set()
+    for b in data.get("blocks", []):
+        length = int(b["length"])
+        class_hours[b["classId"]] += length
+        if b.get("studentGroupId") or b.get("parallelGroupId"):
+            grouped.add(b["classId"])
+        for tid in {t for t in ([b.get("teacherId")] + list(b.get("coTeacherIds") or [])) if t}:
+            teacher_hours[tid] += length
+
+    def open_slots(entity):
+        closed = set(entity.get("closedSlots") or [])
+        return [(d, p) for d in range(D) for p in range(P) if f"{d}-{p}" not in closed]
+
+    for c in data.get("classes", []):
+        slots = open_slots(c)
+        if c["id"] not in grouped and slots and class_hours.get(c["id"], 0) == len(slots):
+            for d, p in slots:
+                model.AddExactlyOne(class_slot_vars.get((c["id"], None, d, p), []))
+    for t in data.get("teachers", []):
+        slots = open_slots(t)
+        if slots and teacher_hours.get(t["id"], 0) == len(slots):
+            for d, p in slots:
+                model.AddExactlyOne(teacher_slot_vars.get((t["id"], d, p), []))
+
+
+def check_whole_school(data, seconds):
+    """Tum zorunlu kurallar ve izin verilen blok bolmeleriyle tam dagitim var mi? (kalite hedefi olmadan)"""
+    res = solve_with_pattern_choices(data, time.time(), seconds, feasibility_only=True)
+    # None: bir blogun hic uygun saati/dersligi yok -> tam dagitim mumkun degil
+    return res if res is not None else {"status": "INFEASIBLE"}
+
+
+def find_verified_fixes(data, budget):
+    """
+    Cozumsuz okulda tek bir degisikligin (bir ogretmenin bir gunu/saati, bir zorunlu kural, kilitler)
+    TUM programi tamamlayip tamamlamadigini gercekten cozerek dener. Yalnizca dogrulananlari dondurur.
+    """
+    t_start = time.time()
+
+    def left():
+        return budget - (time.time() - t_start)
+
+    def solvable(changed):
+        return left() > 0.5 and check_whole_school(changed, min(4.0, left())).get("status") in ("OPTIMAL", "FEASIBLE")
+
+    school = data["school"]
+    D = int(school["daysPerWeek"])
+    P = int(school["periodsPerDay"])
+    teachers = data.get("teachers", [])
+    busy = {t for b in data.get("blocks", []) for t in ([b.get("teacherId")] + list(b.get("coTeacherIds") or [])) if t}
+
+    def with_open(tid, slots):
+        return {**data, "teachers": [
+            {**t, "closedSlots": [k for k in t.get("closedSlots", []) if k not in slots]} if t["id"] == tid else t
+            for t in teachers
+        ]}
+
+    supply = [sum(1 for t in teachers if t["id"] in busy for p in range(P) if f"{d}-{p}" not in set(t.get("closedSlots") or [])) for d in range(D)]
+    day_tests = []
+    for t in teachers:
+        if t["id"] not in busy:
+            continue
+        for d in range(D):
+            slots = [f"{d}-{p}" for p in range(P) if f"{d}-{p}" in set(t.get("closedSlots") or [])]
+            if slots:
+                day_tests.append((supply[d], t["id"], d, slots))
+    day_tests.sort(key=lambda x: x[0])
+
+    fixes = []
+    for _, tid, d, slots in day_tests:
+        if left() <= 0.5 or len(fixes) >= 4:
+            break
+        if solvable(with_open(tid, set(slots))):
+            fixes.append({"kind": "teacher_day", "teacherId": tid, "day": d, "periods": [int(k.split("-")[1]) for k in slots]})
+
+    for c in data.get("constraints", []):
+        if left() <= 0.5 or len(fixes) >= 6:
+            break
+        if str(c.get("level") or "HARD").upper() != "HARD":
+            continue
+        if solvable({**data, "constraints": [{**x, "level": "HIGH"} if x is c else x for x in data["constraints"]]}):
+            fixes.append({"kind": "soften_rule", "ruleId": c.get("id"), "ruleType": c.get("type")})
+
+    if len(fixes) < 6 and any(b.get("locked") for b in data.get("blocks", [])):
+        if solvable({**data, "blocks": [{**b, "locked": False, "lockedPlacement": None} for b in data["blocks"]]}):
+            fixes.append({"kind": "unlock_all"})
+
+    # Gunun tamami yerine tek saat acmak yetiyorsa en kucuk degisikligi oner
+    for fx in fixes:
+        if fx["kind"] != "teacher_day" or len(fx["periods"]) < 2:
+            continue
+        for p in fx["periods"]:
+            if left() <= 0.5:
+                break
+            if solvable(with_open(fx["teacherId"], {f"{fx['day']}-{p}"})):
+                fx["singlePeriod"] = p
+                break
+    return fixes
+
+
+def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None, feasibility_only=False):
     """
     Birincil blok oruntuleri INFEASIBLE oldugunda, coklu blok oruntusu (candidatePatterns)
     tanimli dersler icin CP-SAT'in en uygun blok bolunmesini (orn. 1+1+1+1 yerine 2+2 veya
@@ -1727,7 +1837,7 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
         if aid and len(pats) > 1 and not pc.get("parallelGroupId"):
             cand_by_aid[aid] = {**pc, "candidatePatterns": pats}
 
-    if not cand_by_aid:
+    if not cand_by_aid and not feasibility_only:
         return None
 
     school = data["school"]
@@ -1911,6 +2021,8 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
                         combined = full_vars + class_slot_vars.get((cid, g, d, p), [])
                         if len(combined) > 1:
                             model.AddAtMostOne(combined)
+
+    _add_full_slot_cuts(model, data, class_slot_vars, teacher_slot_vars)
 
     for pg_id, bi_list in parallel_groups.items():
         if len(bi_list) < 2:
@@ -2153,7 +2265,7 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
             for gvar in c_gaps:
                 penalties.append(gvar * 100)
 
-    if penalties:
+    if penalties and not feasibility_only:
         model.Minimize(sum(penalties))
 
     solver = cp_model.CpSolver()
@@ -2162,12 +2274,17 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
     cpu_total = os.cpu_count() or 4
     ui_safe_cpus = max(1, cpu_total - 1) if cpu_total >= 4 else max(1, cpu_total)
     solver.parameters.num_search_workers = num_workers if num_workers > 0 else max(1, min(12, ui_safe_cpus))
+    if feasibility_only:
+        # Kanit aramasinda az cekirdekli bilgisayarda bile farkli arama stratejileri birlikte calissin
+        solver.parameters.num_search_workers = max(8, solver.parameters.num_search_workers)
     solver.parameters.random_seed = int(options.get("seed") or 42)
     solver.parameters.symmetry_level = 2
     solver.parameters.linearization_level = 1
 
     st = solver.Solve(model)
     if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        if feasibility_only:
+            return {"status": "INFEASIBLE" if st == cp_model.INFEASIBLE else "UNKNOWN"}
         return None
 
     chosen_patterns = {}
@@ -2201,16 +2318,17 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
     elapsed_ms = int((time.time() - t0) * 1000)
     obj_val = solver.ObjectiveValue()
     best_bound = solver.BestObjectiveBound()
-    emit("INTERMEDIATE_SOLUTION", {
-        "solutionsFound": 1,
-        "elapsedMs": elapsed_ms,
-        "objectiveValue": obj_val,
-        "bestBound": best_bound,
-        "assignedBlocks": len(placements),
-        "totalBlocks": len(placements),
-        "placements": placements,
-        "chosenPatterns": chosen_patterns
-    })
+    if not feasibility_only:
+        emit("INTERMEDIATE_SOLUTION", {
+            "solutionsFound": 1,
+            "elapsedMs": elapsed_ms,
+            "objectiveValue": obj_val,
+            "bestBound": best_bound,
+            "assignedBlocks": len(placements),
+            "totalBlocks": len(placements),
+            "placements": placements,
+            "chosenPatterns": chosen_patterns
+        })
 
     return {
         "status": "OPTIMAL" if st == cp_model.OPTIMAL else "FEASIBLE",
@@ -2291,6 +2409,9 @@ def solve_instance(data):
         if parity_errs:
             first_p = parity_errs[0]
             diag = build_infeasible_diagnostics(data)
+            diag["provenInfeasible"] = True
+            if options.get("findVerifiedFixes"):
+                diag["verifiedFixes"] = find_verified_fixes(data, min(30.0, max(0.0, time_limit - 1.0) if time_limit > 0 else 30.0))
             return {
                 "status": "INFEASIBLE",
                 "rawStatus": "PRECHECK_BLOCK_PARITY",
@@ -2307,6 +2428,42 @@ def solve_instance(data):
                 "partialPlacements": dict(seed_placements) if seed_placements else None,
                 "infeasibleDiagnostics": diag
             }
+
+    # Hizli yerlestirme tam dagitim bulamadiysa: once tam dagitimin mumkun olup olmadigini kanitla
+    whole = None
+    if not improve_mode and len(blocks) > 0 and len(seed_placements) < len(blocks):
+        whole = check_whole_school(data, max(2.0, min(20.0, time_limit * 0.3 if time_limit > 0 else 20.0)))
+        if whole["status"] == "INFEASIBLE":
+            diag = build_infeasible_diagnostics(data)
+            diag["provenInfeasible"] = True
+            if want_partial:
+                climb_pl, zc_list = solve_max_partial(data, partial_time_limit=2.0, seed_placements=seed_placements)
+                if len(climb_pl) > len(seed_placements):
+                    seed_placements = climb_pl
+                diag["zeroCandidateBlocks"] = list(zc_list or [])
+            if options.get("findVerifiedFixes"):
+                rem_fix = (time_limit - (time.time() - t0)) if time_limit > 0 else 30.0
+                diag["verifiedFixes"] = find_verified_fixes(data, min(30.0, max(0.0, rem_fix - 1.0)))
+            return {
+                "status": "INFEASIBLE",
+                "rawStatus": "WHOLE_SCHOOL_INFEASIBLE",
+                "message": "Bu ayarlarla tum derslerin yerlestigi bir program yok (kanitlandi).",
+                "elapsedMs": int((time.time() - t0) * 1000),
+                "solutionsFound": 0,
+                "objectiveValue": None,
+                "bestBound": None,
+                "statistics": {"branches": 0, "conflicts": 0, "wallTimeSec": round(time.time() - t0, 3), "numWorkers": resolved_workers},
+                "placements": {},
+                "partialPlacements": dict(seed_placements) if seed_placements else None,
+                "infeasibleDiagnostics": diag
+            }
+        # Bloklari bolmeden tam dagitim bulunduysa kaliteyi bu cozumden baslayarak iyilestir
+        if whole.get("placements") and set(whole["placements"]) == {b["blockId"] for b in blocks}:
+            base_pat = defaultdict(list)
+            for b in blocks:
+                base_pat[b["assignmentId"]].append(int(b["length"]))
+            if all([int(x) for x in str(pat).split("+")] == base_pat[aid] for aid, pat in whole["chosenPatterns"].items()):
+                seed_placements = whole["placements"]
 
     # Yalnizca %100 tam ve tutarli baslangic tohumu oldugunda CP-SAT repair_hint'e tam ipucu ver (kismi cikmaz tohumla kilitleme!)
     use_seed_hints = len(blocks) > 0 and len(seed_placements) == len(blocks)
@@ -2490,6 +2647,8 @@ def solve_instance(data):
                         combined = full_vars + class_slot_vars.get((cid, g, d, p), [])
                         if len(combined) > 1:
                             model.AddAtMostOne(combined)
+
+    _add_full_slot_cuts(model, data, class_slot_vars, teacher_slot_vars)
 
     # 4. Paralel grup senkronizasyonu
     for pg_id, bi_list in parallel_groups.items():
@@ -2962,7 +3121,7 @@ def solve_instance(data):
     # Asama 1: Kalite hedefi olmadan once tam ve gecerli bir dagitim bul, sonra kaliteyi bu cozumden baslayarak iyilestir.
     # (Tam dolu okullarda az cekirdekli bilgisayarlarin dakikalarca ilk cozumu bulamamasini onler.)
     has_user_hints = bool(options.get("useHints", True)) and any(bb.get("hintPlacement") for bb in blocks)
-    if penalties and not improve_mode and not all_blocks_hinted and not has_user_hints:
+    if penalties and not improve_mode and (whole is not None or not all_blocks_hinted) and not has_user_hints:
         _hint_feasible_start(model, options, resolved_workers, time_limit, time.time() - t0)
 
     if penalties:
@@ -3025,6 +3184,10 @@ def solve_instance(data):
                 and alt_res["objectiveValue"] + 6 < solver.ObjectiveValue()
             ):
                 return alt_res
+
+    # Ana arama sonuc veremediyse, basta bulunan tam dagitimi (gerekirse bolunmus bloklarla) kaybetme
+    if status_code not in (cp_model.OPTIMAL, cp_model.FEASIBLE) and whole and whole.get("placements"):
+        return {**whole, "status": "FEASIBLE", "elapsedMs": int((time.time() - t0) * 1000)}
 
     elapsed_ms = int((time.time() - t0) * 1000)
 

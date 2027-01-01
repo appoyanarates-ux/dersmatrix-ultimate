@@ -1,5 +1,13 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
+## [2.9.16] - 2027-01-01
+
+### Ön Kontrol ve Çözüm Önerileri Düzeltmeleri
+- **İmkânsız ayarlar kanıtlanıyor**: Motor, tam dağıtımın mümkün olmadığını kısa sürede kanıtlayıp boşuna aramayı bırakır.
+- **Doğrulanmış öneriler**: Programı tamamlayan tek değişiklikler (bir öğretmenin tek saati/günü, bir zorunlu kural, kilitler) gerçekten çözülerek bulunur ve “Uygula ve Dağıt” ile sunulur.
+- **Dürüst etiketler**: Yalnızca tek dersi yerleştiren öneriler artık “Kesin Çözüm” diye gösterilmez.
+- **Ön kontrol**: Bir günde hiç pay kalmadıysa hangi öğretmenlerin o gün tam dolu olmak zorunda olduğu uyarı olarak yazılır.
+
 ## [2.9.15] - 2027-01-01
 
 ### Dağıtım Motoru Düzeltmeleri
