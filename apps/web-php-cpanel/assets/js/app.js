@@ -24,6 +24,7 @@
 
   let S = null;
   let step = 'auto_schedule';
+  let workspaceFocus = false;
   let pc = [];
   let undo = [];
   let redo = [];
@@ -332,7 +333,10 @@
   function applySideCollapsed() {
     const collapsed = Boolean(S && S.ui && S.ui.sideCollapsed);
     const appEl = document.querySelector('.app');
-    if (appEl) appEl.classList.toggle('side-collapsed', collapsed);
+    if (appEl) {
+      appEl.classList.toggle('side-collapsed', collapsed);
+      appEl.classList.toggle('workspace-focused', step === 'auto_schedule' && workspaceFocus);
+    }
     const btn = $('#bToggleSide');
     if (btn) {
       btn.textContent = '☰';
@@ -787,7 +791,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '3.0.0';
+  const APP_VER = (bridge && bridge.appVersion) || '3.1.0';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -1529,7 +1533,7 @@
     if (stab === 'classes') return head + tabs + classesContent();
     if (stab === 'rooms') return head + tabs + roomsContent();
     return head + tabs +
-      `<div class="grid2"><div class="card"><h2>Kurum, Yönetim ve Okul Türü</h2><div class="fields" style="margin-top:12px">
+      `<div class="grid2 school-grid"><div class="card"><h2>Kurum, Yönetim ve Okul Türü</h2><div class="fields" style="margin-top:12px">
         <label class="f">Okul adı<input data-k="school.name" value="${esc(s.name)}" placeholder="ör. Atatürk Anadolu Lisesi"></label>
         <label class="f">Eğitim yılı<input data-k="school.year" value="${esc(s.year)}"></label>
         <label class="f">Okul müdürü adı<input data-k="school.mudur" value="${esc(s.mudur || '')}" placeholder="Ad Soyad"></label>
@@ -2235,12 +2239,12 @@
     const tCardsCnt = t ? S.cards.filter(c => c.teacherId === t.id).length : 0;
     const closedCnt = t ? Object.values(t.av || {}).filter(v => v === 1).length : 0;
     return headHtml + modeSwitchBar +
-      `<div class="board board-split md">
-        <div>
+      `<div class="board board-split md manage-split">
+        <div class="manage-list"><h2>Öğretmenler (${tCnt})</h2>
           <input id="tSearchQ" value="${esc(S.ui.tSearchQ || '')}" placeholder="Öğretmen veya branş ara (${S.teachers.length})…" style="width:100%;min-height:36px;margin-bottom:8px;font-size:13.5px">
           <div class="tlist">${list}</div>
         </div>
-        ${t ? `<div class="card">
+        ${t ? `<div class="card manage-detail">
         <div class="row" style="justify-content:space-between;margin-bottom:10px">
           <div><h2>${esc(t.name)}</h2><small class="muted">${esc(t.branch || 'Branş yok')} · ${L[t.id] || 0}/${getOpenTot(t)} saat</small></div>
           <div class="row" style="gap:6px">
@@ -3203,7 +3207,7 @@
     </div>`;
 
     const secUnassignedCnt = S.cards.filter(c => c.kind === 'secmeli' && !c.teacherId).length;
-    const autoBar = `<div class="card" style="margin-bottom:14px;padding:12px 16px">
+    const autoBar = `<div class="card assignment-tools">
       <div class="row" style="justify-content:space-between;align-items:center;gap:10px">
         <div>
           <b style="font-size:14px">Otomatik Branş, Seçmeli &amp; Boş Gün Kapasite Araçları</b>
@@ -3249,8 +3253,8 @@
       const brCards = t.branch ? S.cards.filter(c => SB(c.subj) === t.branch) : [];
       const brUnassigned = brCards.filter(c => !c.teacherId).length;
       const brTeachersCnt = t.branch ? S.teachers.filter(x => x.branch === t.branch).length : 0;
-      return head + tabs + autoBar + `<div class="board board-split md">
-        <div>
+      return head + tabs + autoBar + `<div class="board board-split md manage-split">
+        <div class="manage-list"><h2>Öğretmenler (${S.teachers.length})</h2>
           <input id="tAssignQ" value="${esc(S.ui.tAssignQ || '')}" placeholder="Öğretmen veya branş ara…" style="width:100%;margin-bottom:8px">
           <div class="tlist">${tList}</div>
         </div>
@@ -3280,7 +3284,7 @@
       const st = EP.clsStat(S, x), ok = (!st.tg || st.tot === st.tg) && (!st.lim || st.s === st.lim) && !st.noT;
       return `<div class="tl ${x.id === c.id ? 'on' : ''}" data-act="csel" data-id="${x.id}"><div><b>${esc(x.name)}</b><small>${st.tot}${st.tg ? '/' + st.tg : ''} saat${st.lim ? ` · seçmeli ${st.s}/${st.lim}` : ''}${st.noT ? ` · ${st.noT} öğretmensiz` : ''}</small></div><span class="pill ${ok ? 'ok' : 'warn'}">${ok ? 'Tamam' : 'Eksik'}</span></div>`;
     }).join('');
-    return head + tabs + autoBar + `<div class="board board-split sm"><div class="tlist">${list}</div><div class="diag" style="gap:14px">${classPanel(c, T)}</div></div>`;
+    return head + tabs + autoBar + `<div class="board board-split sm manage-split"><div class="manage-list"><h2>Sınıflar (${S.classes.length})</h2><div class="tlist">${list}</div></div><div class="diag" style="gap:14px">${classPanel(c, T)}</div></div>`;
   }
 
   /* 6. Kural ve Kısıt Yönetimi */
@@ -3440,8 +3444,8 @@
       const t2 = cd.coTeacherId && cd.coTeacherId !== cd.teacherId ? getTeacher(cd.coTeacherId) : null;
       cls += ' ' + colorOf(cd.subj) + (cell.k ? ' cont' : '');
       if (cell.lock) cls += ' lk';
-      inner = `<span class="s">${esc(SS(cd.subj))}${cell.k ? '' : cell.len > 1 ? ' <small>×' + cell.len + '</small>' : ''}</span>${cell.k ? '' : `<span class="x">${kind === 'c' ? esc(tShort(t)) + (t2 ? '+' + esc(tShort(t2)) : '') : esc(cName(cd.classId))}</span>`}${cell.lock && !cell.k ? LOCK_SVG : ''}`;
-      act += ` data-id="${cell.id}" data-k="${cell.k}"${!cell.lock && !running && !bulkMode ? ' draggable="true"' : ''}`;
+      inner = `<span class="s">${esc(SN(cd.subj))}${cell.k ? '' : cell.len > 1 ? ' <small>×' + cell.len + '</small>' : ''}</span>${cell.k ? '' : `<span class="x">${kind === 'c' ? esc(tShort(t)) + (t2 ? '+' + esc(tShort(t2)) : '') : esc(cName(cd.classId))}</span>`}${cell.lock && !cell.k ? LOCK_SVG : ''}`;
+      act += ` title="${esc(SN(cd.subj) + ' · ' + tName(t) + ' · ' + cName(cd.classId))}" data-id="${cell.id}" data-k="${cell.k}"${!cell.lock && !running && !bulkMode ? ' draggable="true"' : ''}`;
       if (ed && sel === cell.id) cls += ' sel';
       if (ed && cell.k === 0 && ed.sw.has(cell.id)) cls += ' swp';
       if (bulkSel.has(cell.id)) cls += ' bsel';
@@ -3483,7 +3487,7 @@
           if (cell) {
             cls += ' ' + colorOf(cell.card.subj) + (cell.lock ? ' lk' : '');
             inner = (kind === 'c' ? esc(SS(cell.card.subj)) : esc(cName(cell.card.classId))) + (cell.lock && !cell.k ? '·' : '');
-            act += ` data-id="${cell.id}" data-k="${cell.k}"${!cell.lock && !running && !bulkMode ? ' draggable="true"' : ''}`;
+            act += ` title="${esc(SN(cell.card.subj) + ' · ' + tName(getTeacher(cell.card.teacherId)) + ' · ' + cName(cell.card.classId))}" data-id="${cell.id}" data-k="${cell.k}"${!cell.lock && !running && !bulkMode ? ' draggable="true"' : ''}`;
             if (sel === cell.id) cls += ' sel';
             if (ed && e.id === relId && cell.k === 0 && ed.sw.has(cell.id)) cls += ' swp';
             if (bulkSel.has(cell.id)) cls += ' bsel';
@@ -3551,7 +3555,7 @@
     const g = isSingleGrid ? grid1(o, v === 'sinif' ? 'c' : v === 'ogr' ? 't' : 'r', ent, ed) : sheet(o, isC ? 'c' : 't', ed);
     const gridWrap = isSingleGrid ? `<div class="scroll">${g}</div>` : `<div class="sh-wrap scroll">${g}</div>`;
     const legend = `<div class="legend" style="margin-top:8px"><span><i style="background:repeating-linear-gradient(135deg,var(--closed) 0 2px,transparent 2px 6px)"></i>Kapalı saat</span><span><i style="box-shadow:inset 0 0 0 2px var(--warn)"></i>Tercihen boş</span><span><i style="background:var(--okBg);box-shadow:inset 0 0 0 2px var(--ok)"></i>Taşınabilir</span><span><i style="box-shadow:inset 0 0 0 3px var(--ok)"></i>Yer değiştirilebilir</span><span><i style="background:light-dark(#fef3c7,#451a03);box-shadow:inset 0 0 0 2px #d97706"></i>🔒 Kilitli (Branş rengi korunur · çift tıkla değiştir)</span><span><i style="box-shadow:inset 0 0 0 3px #2563eb"></i>Toplu seçim</span></div>`;
-    return `<div class="board-stack"><div class="card" style="padding:12px 14px">${tabs}${bulkBar}${gridWrap}${legend}</div><div class="grid2" style="align-items:start">${selPanel(o, ed)}${trayHtml(o)}</div></div>`;
+    return `<div class="board-stack"><div class="card schedule-card"><h2 class="schedule-title">${isSingleGrid ? esc(ent.name) + ' · Haftalık Program' : (isC ? 'Sınıf Çarşafı' : 'Öğretmen Çarşafı')}</h2>${tabs}${bulkBar}${gridWrap}${legend}</div><div class="grid2" style="align-items:start">${selPanel(o, ed)}${trayHtml(o)}</div></div>`;
   }
 
   function renderSugActionButtons(acts) {
@@ -4037,7 +4041,7 @@
     const unplacedNow = running ? 0 : o.un.length;
     if (S.ui.dtool === 'sug' && lastUnplacedCnt > 0 && unplacedNow === 0) { S.ui.dtool = ''; relax = running === 'relax' ? relax : null; }
     if (!running) lastUnplacedCnt = o.un.length;
-    const dtool = S.ui.dtool || (errs && !running ? 'diag' : '');
+    const dtool = S.ui.dtool || '';
     const dirty = hasPendingScheduleChanges();
     const dirtyMenus = (S.pendingChangeMenus && S.pendingChangeMenus.length) ? S.pendingChangeMenus.join(', ') : 'Program girdileri';
     const freeRec = getFreeDayRec();
@@ -4068,6 +4072,7 @@
       </div>
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="btn sm" data-act="wsFocus" aria-pressed="${workspaceFocus}" title="Sol menüyü gizleyerek çalışma alanını genişlet">${workspaceFocus ? 'Normal görünüm' : 'Geniş çalışma alanı'}</button>
         ${plans && curPlan && !isMainTab ? (() => {
           const curM = snapScheduleMetrics(S.place);
           const mainPlace = (mainPlan && mainPlan.place) || {};
@@ -4132,12 +4137,12 @@
       </div></div>`;
 
     const toolBar = `<div class="dtools">
-      <button class="btn sm ${errs ? 'err-pill' : ''} ${dtool === 'diag' ? 'on' : ''}" data-act="dtool" data-v="diag" title="Ön kontrol: ${errs} çakışma, ${warns} uyarı">Ön Kontrol ${errs ? `<span class="cnt">${errs} çakışma</span>` : warns ? `<span class="cnt">${warns} uyarı</span>` : '<span class="cnt">temiz ✓</span>'}</button>
-      <button class="btn sm sug-pill ${dtool === 'sug' ? 'on' : o.un.length && !running ? 'need' : ''}" data-act="dtool" data-v="sug" title="Dağıtılamayan dersler için öğretmen, sınıf, gün ve kural bazlı çözüm önerileri">Çözüm Önerileri${o.un.length ? ` <span class="cnt">${o.un.length}</span>` : errs ? ` <span class="cnt">${errs}</span>` : ''}</button>
-      <button class="btn sm free-pill ${dtool === 'freeday' ? 'on' : ''}" data-act="dtool" data-v="freeday" title="Öğretmen yükü, okul yükü ve Öğretmenler sayfası (1–4) hedefleriyle bağlantılı akıllı boş gün yönetimi">Boş Gün Yönetimi${freeRecCnt || solverTargetCnt ? ` <span class="cnt">${freeRecCnt || solverTargetCnt}</span>` : ''}</button>
-      <button class="btn sm ${dtool === 'reh' ? 'on' : ''}" data-act="dtool" data-v="reh">Ortak Rehberlik Saati</button>
-      <button class="btn sm ${dtool === 'lock' ? 'on' : ''}" data-act="dtool" data-v="lock">Toplu Kilitleme${lkCnt ? ` <span class="cnt">${lkCnt}</span>` : ''}</button>
-      <button class="btn sm ${dtool === 'saved' ? 'on' : ''}" data-act="dtool" data-v="saved">Kayıtlı Dağıtımlar${plansCnt ? ` <span class="cnt">${plansCnt}</span>` : ''}</button>
+      <button class="btn sm ${errs ? 'err-pill' : ''} ${dtool === 'diag' ? 'on' : ''}" data-act="dtool" data-v="diag" aria-expanded="${dtool === 'diag'}" title="Ön kontrol: ${errs} çakışma, ${warns} uyarı">Ön Kontrol ${errs ? `<span class="cnt">${errs} çakışma</span>` : warns ? `<span class="cnt">${warns} uyarı</span>` : '<span class="cnt">temiz ✓</span>'}</button>
+      <button class="btn sm sug-pill ${dtool === 'sug' ? 'on' : o.un.length && !running ? 'need' : ''}" data-act="dtool" data-v="sug" aria-expanded="${dtool === 'sug'}" title="Dağıtılamayan dersler için öğretmen, sınıf, gün ve kural bazlı çözüm önerileri">Çözüm Önerileri${o.un.length ? ` <span class="cnt">${o.un.length}</span>` : errs ? ` <span class="cnt">${errs}</span>` : ''}</button>
+      <button class="btn sm free-pill ${dtool === 'freeday' ? 'on' : ''}" data-act="dtool" data-v="freeday" aria-expanded="${dtool === 'freeday'}" title="Öğretmen yükü, okul yükü ve Öğretmenler sayfası (1–4) hedefleriyle bağlantılı akıllı boş gün yönetimi">Boş Gün Yönetimi${freeRecCnt || solverTargetCnt ? ` <span class="cnt">${freeRecCnt || solverTargetCnt}</span>` : ''}</button>
+      <button class="btn sm ${dtool === 'reh' ? 'on' : ''}" data-act="dtool" data-v="reh" aria-expanded="${dtool === 'reh'}">Ortak Rehberlik Saati</button>
+      <button class="btn sm ${dtool === 'lock' ? 'on' : ''}" data-act="dtool" data-v="lock" aria-expanded="${dtool === 'lock'}">Toplu Kilitleme${lkCnt ? ` <span class="cnt">${lkCnt}</span>` : ''}</button>
+      <button class="btn sm ${dtool === 'saved' ? 'on' : ''}" data-act="dtool" data-v="saved" aria-expanded="${dtool === 'saved'}">Kayıtlı Dağıtımlar${plansCnt ? ` <span class="cnt">${plansCnt}</span>` : ''}</button>
       ${((plans && plans.length >= 2) || plansCnt) ? `<button class="btn sm ghost" data-act="comparePlans">⇄ Karşılaştır</button>` : ''}
     </div>`;
 
@@ -4159,7 +4164,22 @@
     }
 
     const showCompMini = !running && pl > 0 && (pl === tot || pl > lkCnt || Boolean(L));
-    return `<div class="ws">${wsHeader + changeBanner + altInfoStrip + eng + toolBar + activePanel + board(o, true) + (showCompMini ? ruleComplianceCardHtml(false) : '') + reasonsHtml(o)}</div>`;
+    const toolNames = { diag: 'Ön Kontrol', sug: 'Çözüm Önerileri', freeday: 'Boş Gün Yönetimi', reh: 'Ortak Rehberlik Saati', lock: 'Toplu Kilitleme', saved: 'Kayıtlı Dağıtımlar' };
+    const viewMode = S.ui.view || 'sinif';
+    const sheetMode = viewMode === 'csh' || viewMode === 'tsh';
+    const status = running ? 'Dağıtım sürüyor' : errs ? errs + ' çakışma' : warns ? warns + ' uyarı' : 'Ön kontrol temiz';
+    const tone = running ? 'info' : errs ? 'err' : warns ? 'warn' : 'ok';
+    const inspector = `<aside class="ws-inspector" aria-label="Program Kontrolü">
+      <div class="ws-inspector-head"><h2>Program Kontrolü</h2><span class="ws-status ${tone}">${status}</span></div>
+      <div class="ws-inspector-meta"><span>Yerleşmeyen <b>${running ? '—' : o.un.length}</b></span><span>Kilitli <b>${lkCnt}</b></span></div>
+      ${toolBar}</aside>`;
+    const drawer = activePanel ? `<section class="ws-drawer" aria-labelledby="wsDrawerTitle">
+      <div class="ws-drawer-head"><h2 id="wsDrawerTitle">${toolNames[dtool]}</h2><button class="btn sm" id="wsPanelClose" data-act="wsPanelClose" aria-label="Kontrol panelini kapat">Kapat ×</button></div>
+      <div class="ws-drawer-body">${activePanel}</div></section>` : '';
+    return `<div class="ws">${wsHeader + changeBanner + altInfoStrip + eng}
+      <div class="ws-layout ${sheetMode ? 'ws-sheet' : ''}">${inspector}
+        <div class="ws-schedule">${board(o, true) + (showCompMini ? ruleComplianceCardHtml(false) : '') + reasonsHtml(o)}</div>
+      </div>${drawer}</div>`;
   }
 
   /* 8. Haftalık Ders Programları */
@@ -5427,6 +5447,7 @@
         toast(chg ? `${chg} zorunlu kural Yüksek Öncelik (esnek) düzeyine alındı.` : 'Esnetilecek zorunlu kural bulunamadı.');
       } break;
       case 'toggleSide':
+        if (workspaceFocus && step === 'auto_schedule') { workspaceFocus = false; render(); break; }
         S.ui.sideCollapsed = !S.ui.sideCollapsed;
         saveUi();
         applySideCollapsed(); applyReportZoom();
@@ -5439,10 +5460,22 @@
         applyTheme(S.ui.theme);
         toast(S.ui.theme === 'dark' ? 'Koyu tema açıldı.' : 'Açık tema açıldı.');
       } break;
+      case 'wsFocus':
+        workspaceFocus = !workspaceFocus;
+        render();
+        break;
+      case 'wsPanelClose': {
+        const prev = S.ui.dtool;
+        S.ui.dtool = '';
+        saveUi();
+        render();
+        document.querySelector(`.ws-inspector [data-v="${prev}"]`)?.focus();
+      } break;
       case 'dtool':
         S.ui.dtool = S.ui.dtool === a.dataset.v ? '' : a.dataset.v;
         saveUi();
         render();
+        if (S.ui.dtool) $('#wsPanelClose')?.focus();
         break;
       case 'ttab':
         S.ui.ttab = a.dataset.v || 'profile';
@@ -7942,6 +7975,11 @@
     if (e.key === 'Escape') {
       if ($('#modalRoot').innerHTML) { $('#modalRoot').innerHTML = ''; return; }
       if (pop) { closePop(); return; }
+      if (step === 'auto_schedule' && S.ui.dtool) {
+        const prev = S.ui.dtool; S.ui.dtool = ''; saveUi(); render();
+        document.querySelector(`.ws-inspector [data-v="${prev}"]`)?.focus(); return;
+      }
+      if (step === 'auto_schedule' && workspaceFocus) { workspaceFocus = false; render(); return; }
       if (sel) { sel = ''; render(); }
     }
     if (e.key === 'Enter' && e.target.matches('td.cell')) e.target.click();
