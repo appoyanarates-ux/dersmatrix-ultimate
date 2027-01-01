@@ -446,6 +446,11 @@ export function validateSchedule(solverInput, placements = {}, rawStatus = Solve
 
     if (wHrs > 0) {
       totalTeacherFreeDays += Math.max(0, D - activeDays);
+      // İstenen boş gün sayısı (gerçekte mümkün olan kadarı) karşılanmadıysa her eksik gün kalite puanına yansır
+      const targetFree = Math.min(Number(t.wantFreeDays || 0), D - minTeacherWorkDays(solverInput, t, wHrs));
+      for (let missing = targetFree - (D - activeDays); missing > 0; missing--) {
+        addViolation(ConstraintLevel.HIGH, 'TEACHER_FREE_DAYS', `${t.name} için istenen boş gün sağlanamadı (${D - activeDays} < ${targetFree}).`, { teacherId: t.id });
+      }
     }
     if (t.maxWeeklyGaps !== null && weeklyGaps > t.maxWeeklyGaps) {
       addViolation(ConstraintLevel.HIGH, 'TEACHER_WEEKLY_GAPS', `${t.name} haftalık boşluk sınırı aşıldı (${weeklyGaps} > ${t.maxWeeklyGaps}).`, { teacherId: t.id });
@@ -522,4 +527,27 @@ export function validateSchedule(solverInput, placements = {}, rawStatus = Solve
     softViolations,
     unassignedBlocks
   };
+}
+
+/** Öğretmenin yükünün sığabileceği en az çalışma günü (açık saatler, günlük sınır ve aynı güne konamayan bloklar). */
+function minTeacherWorkDays(solverInput, t, hours) {
+  const { daysPerWeek: D, periodsPerDay: P } = solverInput.school;
+  const closed = new Set(t.closedSlots || []);
+  const caps = [];
+  for (let d = 0; d < D; d++) {
+    let open = 0;
+    for (let p = 0; p < P; p++) if (!closed.has(`${d}-${p}`)) open++;
+    caps.push(Math.min(open, t.dmax || P));
+  }
+  caps.sort((a, b) => b - a);
+  let days = 0;
+  for (let left = hours; left > 0 && days < D; days++) left -= caps[days];
+
+  const perAssignment = new Map();
+  for (const b of solverInput.blocks) {
+    if (b.allowMultipleSameDay) continue;
+    if (b.teacherId !== t.id && !(b.coTeacherIds || []).includes(t.id)) continue;
+    perAssignment.set(b.assignmentId, (perAssignment.get(b.assignmentId) || 0) + 1);
+  }
+  return Math.min(D, Math.max(days, ...perAssignment.values()));
 }

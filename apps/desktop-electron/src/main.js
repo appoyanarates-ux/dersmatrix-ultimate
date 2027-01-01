@@ -12,7 +12,7 @@ import { extractZipSafe } from './updater.js';
 import { computeAdaptiveWindowBounds } from './window-bounds.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const APP_VERSION = '2.9.14';
+export const APP_VERSION = '2.9.15';
 export const APP_NAME = 'DersMatrix Ultimate';
 
 async function loadMultiSolver() {
@@ -29,7 +29,7 @@ const EVRAKPLUS_LOGIN_URL = 'https://www.evrakplus.com/giris/';
 const EVRAKPLUS_API_BASE = 'https://www.evrakplus.com/wp-json/evrakplus/v1';
 const EVRAKPLUS_DESKTOP_AUTH_URL = 'https://www.evrakplus.com/wp-admin/admin-post.php?action=ep_mp_desktop_auth';
 const TELEMETRY_PING_URL = 'https://www.evrakplus.com/wp-json/evrakplus/v1/telemetry/ping';
-const RELEASE_API_URL = 'https://api.github.com/repos/appoyanarates-ux/evrakplus-multi-plus/releases/latest';
+const RELEASE_API_URL = 'https://api.github.com/repos/appoyanarates-ux/dersmatrix-ultimate/releases/latest';
 
 export const SECURITY_CONFIG = Object.freeze({
   contextIsolation: true,

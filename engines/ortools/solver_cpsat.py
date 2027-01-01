@@ -466,7 +466,9 @@ class SolutionStreamer(cp_model.CpSolverSolutionCallback):
         self._first_complete_time = None
         self._best_obj = None
         self._smart_polish = self._grace_seconds >= 1.0
-        self._max_polish_seconds = min(4.8, max(2.6, len(blocks) * 0.012))
+        # Otomatik modda tam dagitimdan sonra kalite artisi surdukce devam et; artis durunca bitir
+        self._max_polish_seconds = min(30.0, max(8.0, len(blocks) * 0.06))
+        self._polish_stagnation = min(8.0, max(4.0, len(blocks) * 0.03))
         self.solutions_found = 0
         self.last_placements = {}
 
@@ -544,15 +546,15 @@ class SolutionStreamer(cp_model.CpSolverSolutionCallback):
                 if self._first_complete_time is None:
                     self._first_complete_time = now_ts
                     self._best_obj = obj
-                    self._reset_timer(min(1.5, self._max_polish_seconds))
+                    self._reset_timer(min(self._polish_stagnation, self._max_polish_seconds))
                 else:
                     rem_polish = self._max_polish_seconds - (now_ts - self._first_complete_time)
                     if rem_polish <= 0.15:
                         self.cancel_timer()
                         self.StopSearch()
-                    elif self._best_obj is None or (obj is not None and (self._best_obj - obj) >= max(35.0, abs(self._best_obj) * 0.02)):
+                    elif self._best_obj is None or (obj is not None and (self._best_obj - obj) >= max(35.0, abs(self._best_obj) * 0.01)):
                         self._best_obj = obj
-                        self._reset_timer(min(1.4, rem_polish))
+                        self._reset_timer(min(self._polish_stagnation, rem_polish))
         elif self._auto_improve_stop and len(placements) == len(self._blocks):
             if is_proven_opt:
                 self.cancel_timer()
@@ -2228,6 +2230,24 @@ def solve_with_pattern_choices(data, t0, time_budget, seed_placements=None):
     }
 
 
+def _hint_feasible_start(model, options, workers, time_limit, spent):
+    """Amac fonksiyonu eklenmeden modeli cozer; cozum bulunursa tamamini modele ipucu olarak yazar."""
+    remaining = (time_limit - spent) if time_limit > 0 else 60.0
+    if remaining < 3.0:
+        return False
+    starter = cp_model.CpSolver()
+    starter.parameters.max_time_in_seconds = remaining * 0.4
+    starter.parameters.num_search_workers = workers
+    starter.parameters.random_seed = int(options.get("seed") or 42)
+    if starter.Solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return False
+    model.ClearHints()
+    for idx in range(len(model.Proto().variables)):
+        var = model.get_int_var_from_proto_index(idx)
+        model.AddHint(var, starter.Value(var))
+    return True
+
+
 def solve_instance(data):
     t0 = time.time()
     school = data["school"]
@@ -2938,6 +2958,12 @@ def solve_instance(data):
             decision_vars.append(x_vars[bi][dp])
     if decision_vars:
         model.AddDecisionStrategy(decision_vars, cp_model.CHOOSE_FIRST, cp_model.SELECT_MAX_VALUE)
+
+    # Asama 1: Kalite hedefi olmadan once tam ve gecerli bir dagitim bul, sonra kaliteyi bu cozumden baslayarak iyilestir.
+    # (Tam dolu okullarda az cekirdekli bilgisayarlarin dakikalarca ilk cozumu bulamamasini onler.)
+    has_user_hints = bool(options.get("useHints", True)) and any(bb.get("hintPlacement") for bb in blocks)
+    if penalties and not improve_mode and not all_blocks_hinted and not has_user_hints:
+        _hint_feasible_start(model, options, resolved_workers, time_limit, time.time() - t0)
 
     if penalties:
         model.Minimize(sum(penalties))

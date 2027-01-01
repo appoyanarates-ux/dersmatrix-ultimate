@@ -1,5 +1,12 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
+## [2.9.15] - 2027-01-01
+
+### Dağıtım Motoru Düzeltmeleri
+- **Tam dolu okullarda takılma**: OR-Tools önce tam dağıtımı bulur, kaliteyi bu çözümden başlayarak iyileştirir.
+- **Otomatik süre**: Dağıtım tamamlandıktan sonra kalite artışı sürdükçe çalışır (en fazla 30 sn), artış durunca biter.
+- **Boş gün isteği**: Öğretmenin istediği ve mümkün olan boş gün sağlanamazsa kalite puanı düşer; böylece boş günlü çözüm elenmez.
+
 ## [2.9.3] - 2026-12-07
 
 ### Google OR-Tools CP-SAT Maksimum Optimizasyon, Anlık Blok Sayacı & Derin İyileştirme (`İyileştir`)

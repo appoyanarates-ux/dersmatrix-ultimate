@@ -498,3 +498,21 @@ test('OR-Tools CP-SAT: Branş dışı derslerde öğretmenin aynı sınıfa gün
   const daysC = new Set(Object.values(resC.placements).map(pl => pl.day));
   assert.equal(daysC.size, 5, `Branş + seçmeli + rehberlik toplam 5 blok 5 ayrı güne yayılmalıydı, gelen: ${JSON.stringify(resC.placements)}`);
 });
+
+test('OR-Tools CP-SAT: haftası tam dolu (35/35) 24 şubeli okul 2 iş parçacığıyla otomatik modda eksiksiz dağılmalı', async () => {
+  const p = generateRealisticSchool('medium', { withClosedDays: true });
+  const load = {};
+  for (const a of p.assignments) load[a.teacherId] = (load[a.teacherId] || 0) + a.hours;
+  for (const [key, pattern, hours] of [['SEC1', '2', 2], ['SEC2', '2', 2], ['REH', '1', 1]]) {
+    p.subjects[key] = { key, name: key, short: key, branch: 'Seçmeli', requiredRoomType: null, forbidAcrossLunch: true };
+    for (const c of p.classes) {
+      const t = p.teachers.filter(x => (load[x.id] || 0) + hours <= 24).sort((a, b) => (load[a.id] || 0) - (load[b.id] || 0))[0];
+      load[t.id] = (load[t.id] || 0) + hours;
+      p.assignments.push({ ...p.assignments[0], id: `${key}_${c.id}`, classId: c.id, subjectKey: key, hours, pattern, teacherId: t.id });
+    }
+  }
+  const input = buildSolverInput(p, { timeLimitSeconds: 90, objectivePriority: 'gaps_max', stopWhenComplete: true, numWorkers: 2 });
+  const res = await new OrToolsAdapter().solve(input);
+  assert.equal(res.evaluation.validation.isValid, true, `Tam dağıtım bekleniyordu, durum: ${res.status}`);
+  assert.equal(res.evaluation.validation.metrics.assignedBlocks, input.blocks.length);
+});
