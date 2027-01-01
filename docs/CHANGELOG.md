@@ -1,6 +1,6 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
-## [Yayınlanmadı]
+## [2.9.15] - 2027-01-01
 
 ### Dağıtım Motoru Düzeltmeleri
 - **Tam dolu okullarda takılma**: OR-Tools önce tam dağıtımı bulur, kaliteyi bu çözümden başlayarak iyileştirir.
