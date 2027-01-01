@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-export const DEFAULT_RELEASE_API = 'https://api.github.com/repos/appoyanarates-ux/evrakplus-multi-plus/releases/latest';
+export const DEFAULT_RELEASE_API = 'https://api.github.com/repos/appoyanarates-ux/dersmatrix-ultimate/releases/latest';
 const TRUSTED_UPDATE_HOSTS = new Set(['api.github.com', 'github.com', 'objects.githubusercontent.com', 'www.evrakplus.com']);
 
 export function detectUpdateStrategy(assets = []) {
