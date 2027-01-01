@@ -351,7 +351,7 @@ test('Ders Görevlendirmeleri renders equal-branch & elective auto-assign contro
   saved = JSON.parse(h.storage.get('evrakplus.multiplus.ui.v3'));
   assert.ok(saved.cards.every(c => Boolean(c.teacherId)), 'All eligible cards should have teachers after autoAssignRemaining');
 
-  // Navigate to Dağıtım ve Program -> verify Otomatik (-1) duration option is present and selected
+  // Navigate to Ders Dağıtımı -> verify Otomatik (-1) duration option is present and selected
   await h.dispatchClick({ tagName: 'A', dataset: { step: 'auto_schedule' } });
   assert.ok(viewEl.innerHTML.includes('value="-1" selected>Otomatik (tamamlanınca bitir)'), 'Otomatik (-1) duration preset must be present and selected by default');
 });
@@ -361,7 +361,7 @@ test('app.js: Dağıtım free-day advisor, autoFreeDays checkbox, gaps_max defau
   await new Promise(r => setTimeout(r, 40));
   const viewEl = h.elements.get('#view');
 
-  // 1) Navigate to Dağıtım ve Program and verify gaps_max + autoFreeDays + dtool=freeday button
+  // 1) Navigate to Ders Dağıtımı and verify gaps_max + autoFreeDays + dtool=freeday button
   await h.dispatchClick({ tagName: 'A', dataset: { step: 'auto_schedule' } });
   assert.ok(viewEl.innerHTML.includes('value="gaps_max" selected'), 'gaps_max must be selected by default');
   assert.ok(viewEl.innerHTML.includes('data-ui="autoFreeDays"'), 'Mümkünse öğretmenlere boş gün ekle checkbox must render');

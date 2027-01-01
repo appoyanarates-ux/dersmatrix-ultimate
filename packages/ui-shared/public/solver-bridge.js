@@ -75,7 +75,7 @@
     return {
       v: 3,
       schemaVersion: 3,
-      appVersion: '2.9.16',
+      appVersion: '3.0.0',
       id: uid(),
       revision: 1,
       updatedAt: new Date().toISOString(),
@@ -477,7 +477,7 @@
     const cleanUiState = sanitizeExportProject(S);
     return {
       schemaVersion: 3,
-      appVersion: '2.9.16',
+      appVersion: '3.0.0',
       id: S.id || uid(),
       revision: Number(S.revision || 1),
       updatedAt: new Date().toISOString(),
@@ -5124,7 +5124,7 @@
         id: 'o_auto_relax',
         severity: 'info',
         priority: 70,
-        address: '7. Dağıtım ve Program → Çözüm Önerileri → Otomatik Tek-Tek Deneme',
+        address: '7. Ders Dağıtımı → Çözüm Önerileri → Otomatik Tek-Tek Deneme',
         title: 'Otomatik Tek-Tek Deneme ile Kesin Çözüm Bul',
         detail: `Kapalı saati bulunan ${closedTeachersCnt} öğretmen tek tek test edilerek yalnızca birinin saatlerini açmanın tüm programı %100 çözüp çözmediği ölçülür.`,
         impact: 'Deneme sonunda kesin çözüm sağlayan öğretmenler tek tıkla uygulanabilir olarak listelenir.',
@@ -5511,7 +5511,7 @@
             guaranteed: true,
             severity: 'ok',
             priority: 100,
-            address: `7. Dağıtım ve Program → ${cls.name} Tablosu → ${fmtSpan(d, p, b.len)}`,
+            address: `7. Ders Dağıtımı → ${cls.name} Tablosu → ${fmtSpan(d, p, b.len)}`,
             title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Hazır Boş Yer Var`,
             detail: `Hem ${cls.name} sınıfı hem ${t.name} öğretmeni ${fmtSpan(d, p, b.len)} saatinde tamamen boş ve tüm kurallara uygun.`,
             impact: `KESİN ÇÖZÜM: Hiçbir kapalı saati veya kuralı değiştirmeden ${fmtSpan(d, p, b.len)} saatine anında yerleşir.`,
@@ -5552,7 +5552,7 @@
             guaranteed: true,
             severity: 'ok',
             priority: moveDescs.length === 1 ? 99 : 98.5,
-            address: `7. Dağıtım ve Program → ${addrTxt}`,
+            address: `7. Ders Dağıtımı → ${addrTxt}`,
             title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — ${moveDescs.length} Ders Kaydırarak Kesin Çözüm`,
             detail: `${fmtSpan(d1, p1, b.len)} saatinde bulunan ${moveDescs.map(x => x.olbl + (x.ot ? ' (' + x.ot.name + ')' : '')).join(' ve ')} hiçbir kuralı bozmadan boş saatlere (${moveSummary}) kayabiliyor.`,
             impact: `KESİN ÇÖZÜM (Kapalı saat açmadan): ${moveSummary} kaydırılır, ${cls.name} ${subjName} → ${fmtSpan(d1, p1, b.len)} yerleşir.`,
@@ -5908,7 +5908,7 @@
             guaranteed: true,
             severity: 'warn',
             priority: 88,
-            address: `7. Dağıtım ve Program → Kilitli Ders: ${lNames}`,
+            address: `7. Ders Dağıtımı → Kilitli Ders: ${lNames}`,
             title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Kilitli Ders Kaydırılarak Kesin Çözüm`,
             detail: `${fmtSpan(d1, p1, b.len)} saatindeki kilitli ${moveDescs.map(x => x.llbl).join(' ve ')} dersi boş saate (${moveSummary}) taşındığında bu ders çakışmasız yerleşiyor.`,
             impact: `KESİN ÇÖZÜM: Kilit açılıp ${moveSummary} kaydırılır, ${cls.name} ${subjName} → ${fmtSpan(d1, p1, b.len)} yerleşir.`,
@@ -6050,7 +6050,7 @@
             guaranteed: false,
             severity: 'info',
             priority: 75,
-            address: `7. Dağıtım ve Program → ${cls.name} (${subjName})`,
+            address: `7. Ders Dağıtımı → ${cls.name} (${subjName})`,
             title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Tam Yeniden Dağıtım / Kilit Kontrolü`,
             detail: `${t.name} ve ${cls.name} üzerinde kapalı saat açığı yok; mevcut kısmi yerleşim sırası nedeniyle çok adımlı yer değişimi gerekiyor.`,
             impact: 'Baştan Dağıt tüm motorları (OR-Tools CP-SAT + Timefold + Choco + HiGHS + SCIP + MiniZinc) çalıştırarak çoklu zinciri çözer.',
@@ -6094,7 +6094,7 @@
           ? '6. Kural ve Kısıt Yönetimi'
           : (item.id.startsWith('o_split_') || item.id.startsWith('o_merge_')
             ? '5. Ders Görevlendirmeleri → Blok Düzeni'
-            : '7. Dağıtım ve Program');
+            : '7. Ders Dağıtımı');
       }
     }
 

@@ -79,7 +79,7 @@
       let R;
       try { R = EP.analyzeRuleCompliance(S); } catch (e) { return ''; }
       if (!R || !R.hasSchedule) {
-        return full ? `<div class="card" id="ruleCompliance" style="margin-bottom:14px"><h2>Kural ve Kısıt Uyum Analizi</h2><p class="small muted" style="margin-top:6px">Henüz dağıtılmış bir program yok. <b>Dağıtım ve Program</b> menüsünden dağıtım yaptığınızda her kuralın ve kısıtın ne kadar uygulandığı burada ayrıntılı raporlanır.</p></div>` : '';
+        return full ? `<div class="card" id="ruleCompliance" style="margin-bottom:14px"><h2>Kural ve Kısıt Uyum Analizi</h2><p class="small muted" style="margin-top:6px">Henüz dağıtılmış bir program yok. <b>Ders Dağıtımı</b> menüsünden dağıtım yaptığınızda her kuralın ve kısıtın ne kadar uygulandığı burada ayrıntılı raporlanır.</p></div>` : '';
       }
       const pctCol = p => p >= 99.95 ? 'var(--ok)' : p >= 85 ? 'var(--warn)' : 'var(--err)';
       const stPill = r => r.status === 'off' ? '<span class="pill">Kapalı</span>'

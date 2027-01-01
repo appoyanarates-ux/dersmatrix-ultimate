@@ -53,6 +53,7 @@
   let bootSolveRunning = false;
   let lastInfeasibleDiag = null;
   let lastInfeasibleHash = '';
+  let lastUnplacedCnt = 1; // açılışta 1: dolu programda kayıttan kalan öneri paneli de kapanır
   /* Tanı yalnızca üretildiği ayarlar için geçerlidir; ayar değişince gösterilmez */
   function diagHash() {
     const locks = Object.keys(S.place || {}).filter(k => S.place[k] && S.place[k].lock).sort().map(k => `${k}@${S.place[k].d}-${S.place[k].p}`).join(',');
@@ -276,10 +277,10 @@
       colorStyle.textContent = SK.map((k, i) => {
         if (i < pal.length) {
           const [lbg, lbd, dbg, dbd] = pal[i];
-          return `.c${i}{background:light-dark(${lbg},${dbg})!important;border-left-color:light-dark(${lbd},${dbd})!important;color:light-dark(#0f172a,#f8fafc)!important}`;
+          return `.c${i}{background:color-mix(in srgb,light-dark(${lbg},${dbg}) var(--subjMix,100%),var(--paper))!important;border-left-color:light-dark(${lbd},${dbd})!important;color:light-dark(#0f172a,#f8fafc)!important}`;
         }
         const h = Math.round(((i - pal.length) * 137.508 + 24) % 360);
-        return `.c${i}{background:light-dark(hsl(${h} 92% 76%),hsl(${h} 58% 30%))!important;border-left-color:light-dark(hsl(${h} 85% 42%),hsl(${h} 82% 66%))!important;color:light-dark(#0f172a,#f8fafc)!important}`;
+        return `.c${i}{background:color-mix(in srgb,light-dark(hsl(${h} 92% 76%),hsl(${h} 58% 30%)) var(--subjMix,100%),var(--paper))!important;border-left-color:light-dark(hsl(${h} 85% 42%),hsl(${h} 82% 66%))!important;color:light-dark(#0f172a,#f8fafc)!important}`;
       }).join('');
     }
   }
@@ -334,7 +335,7 @@
     if (appEl) appEl.classList.toggle('side-collapsed', collapsed);
     const btn = $('#bToggleSide');
     if (btn) {
-      btn.textContent = collapsed ? '☰ Menü' : '☰';
+      btn.textContent = '☰';
       btn.title = collapsed ? 'Sol menüyü aç' : 'Sol menüyü gizle (geniş ekran)';
       btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     }
@@ -786,7 +787,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '2.9.16';
+  const APP_VER = (bridge && bridge.appVersion) || '3.0.0';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -1127,12 +1128,12 @@
         </div>
         <div class="row" style="margin-top:10px;gap:8px;align-items:flex-end;flex-wrap:wrap">
           <label class="f" style="min-width:230px">Otomatik Boş Gün (Çözücü Seçsin)
-            <select data-t="${o.id}" data-f="wantFreeDays" title="Gün sabitlemeden OR-Tools çözücüsünün 1, 2, 3 veya 4 gün otomatik boş bırakmasını sağlar; Dağıtım ve Program > Maksimum boş gün ile paralel çalışır">
+            <select data-t="${o.id}" data-f="wantFreeDays" title="Gün sabitlemeden OR-Tools çözücüsünün 1, 2, 3 veya 4 gün otomatik boş bırakmasını sağlar; Ders Dağıtımı > Maksimum boş gün ile paralel çalışır">
               <option value="0" ${wantFree === 0 ? 'selected' : ''}>Kapalı (özel hedef yok)</option>
               ${freeDayOpts}
             </select>
           </label>
-          <label class="chip ${autoMaxOn ? 'on' : ''}" style="min-height:38px;border-color:light-dark(#059669,#34d399)" title="Dağıtım ve Program sayfasındaki 'Maksimum boş gün' kutucuğuyla doğrudan bağlıdır; tüm açık öğretmenlere mümkün olan en fazla boş günü oluşturur">
+          <label class="chip ${autoMaxOn ? 'on' : ''}" style="min-height:38px;border-color:light-dark(#059669,#34d399)" title="Ders Dağıtımı sayfasındaki 'Maksimum boş gün' kutucuğuyla doğrudan bağlıdır; tüm açık öğretmenlere mümkün olan en fazla boş günü oluşturur">
             <input type="checkbox" data-ui="autoFreeDays" ${autoMaxOn ? 'checked' : ''}> Dağıtımda Maksimum Boş Gün
           </label>
           <button class="btn sm pri" data-act="makeTeacherFreeDay" data-id="${o.id}" ${pick.ok ? '' : 'disabled'} title="${esc(pick.ok ? `Önerilen gün: ${pick.dayName} (branş ve okul dengesi gözetilir)` : (pick.reason || cap.reason || 'Uygun boş gün bulunamadı'))}">
@@ -1400,38 +1401,42 @@
       ['teachers', 'Öğretmenler', S.teachers.length > 0],
       ['classes', 'Sınıflar ve Şubeler', S.classes.length > 0],
       ['assignments', 'Ders Görevlendirmeleri', S.cards.length > 0 && !S.cards.some(c => !c.teacherId)],
-      ['auto_schedule', 'Dağıtım ve Program', tot > 0 && o.un.length === 0],
+      ['auto_schedule', 'Ders Dağıtımı', tot > 0 && o.un.length === 0],
       ['reports', 'Resmi Çıktılar', pl > 0]
     ];
-    return H('Ana Panel', 'DersMatrix Ultimate — Okulunuzun haftalık ders dağıtım özeti, program ön kontrol durumu ve kurulum adımları.',
-      `<button class="btn pri" data-step="auto_schedule">Dağıtıma Git</button><button class="btn" data-step="reports">Resmi Çıktılar</button>`) +
-      `<div class="hero-banner"><img src="./assets/dersmatrix-banner.jpg" alt="DersMatrix Ultimate · Profesyonel Haftalık Ders Dağıtım Sistemi by EvrakPlus"></div>
+    const warns = pc.filter(x => x.lvl === 'warn').length, doneCnt = steps.filter(x => x[2]).length;
+    const un = o.un.length, pct = Math.round(100 * doneCnt / steps.length);
+    const quick = [['teachers', 'Öğretmen müsaitliği'], ['assignments', 'Ders görevlendir'], ['constraints', 'Kuralları düzenle'], ['timetables', 'Haftalık programlar'], ['duty', 'Nöbet çizelgesi'], ['reports', 'Resmi çıktılar'], ['analytics', 'Analiz'], ['backup_sync', 'Yedekle']];
+    return `<div class="dash-top">
+        <img src="./assets/dersmatrix-icon.png" alt="" width="44" height="44">
+        <div style="flex:1 1 300px"><h1>${esc(S.school.name || 'Okul adı girilmedi')}</h1>
+          <p class="small muted">${esc(S.school.year || '')}${S.school.donem ? ' · ' + esc(S.school.donem) : ''} · ${esc(rt)}</p></div>
+        <div class="row"><button class="btn" data-step="reports">Resmi Çıktılar</button><button class="btn pri" data-step="auto_schedule">Dağıtıma Git</button></div>
+      </div>
       <div class="kpis">
-        <div class="kpi"><small>Şube / Sınıf</small><b>${S.classes.length}</b><span>${(S.rooms || []).length} derslik · ${(S.buildings || []).length} bina</span></div>
-        <div class="kpi"><small>Öğretmen</small><b>${S.teachers.length}</b><span>${totHrs} haftalık ders saati</span></div>
-        <div class="kpi"><small>Yerleşen Blok</small><b>${pl} / ${tot}</b><span>${o.un.length ? o.un.length + ' yerleşmeyen' : 'Program tam'}</span></div>
-        <div class="kpi"><small>Program Ön Kontrolü</small><b style="color:${errs ? 'var(--err)' : 'var(--ok)'}">${errs ? errs + ' Çakışma' : 'Temiz'}</b><span>${pc.filter(x => x.lvl === 'warn').length} uyarı</span></div>
+        <button class="kpi" data-step="teachers"><small>Öğretmen</small><b>${S.teachers.length}</b><span>${dutyExemptCount} nöbetten muaf</span></button>
+        <button class="kpi" data-step="classes"><small>Sınıf ve şube</small><b>${S.classes.length}</b><span>${(S.rooms || []).length} derslik · ${(S.buildings || []).length} bina</span></button>
+        <button class="kpi" data-step="assignments"><small>Toplam ders saati</small><b>${totHrs}</b><span>${S.cards.length} ders kartı</span></button>
+        <button class="kpi" data-step="auto_schedule"><small>Yerleşen blok</small><b>${pl} / ${tot}</b><span>${tot ? '%' + Math.round(100 * pl / tot) + ' tamamlandı' : 'Henüz ders yok'}</span></button>
+        <button class="kpi" data-step="auto_schedule"><small>Dağıtılamayan blok</small><b style="color:${un ? 'var(--err)' : 'inherit'}">${un}</b><span>${un ? 'Çözüm önerileri dağıtım ekranında' : tot ? 'Program tam' : '—'}</span></button>
+        <button class="kpi" data-step="auto_schedule"><small>Ön kontrol</small><b style="color:${errs ? 'var(--err)' : 'var(--ok)'}">${errs ? errs + ' çakışma' : 'Temiz'}</b><span>${warns} uyarı</span></button>
       </div>
-      <div class="grid2">
-        <div class="card">
-          <h2>Kurulum Adımları &amp; Hızlı Erişim</h2>
-          <p class="small muted" style="margin:6px 0 12px">Çalışma ortamı: <b>${esc(rt)}</b> · Eksik adımları tamamlayıp dağıtıma geçin.</p>
-          <div class="step-pills">
-            ${steps.map(([st, lb, done]) => `<button class="step-pill ${done ? 'done' : ''}" data-step="${st}"><span class="chk">${done ? '✓' : '·'}</span>${lb}</button>`).join('')}
-          </div>
+      <div class="dash-grid">
+        <div class="dash-col">
+          <div class="card"><h2>Ön kontrol sonuçları</h2><div class="diag" style="margin-top:10px">${diagHtml()}</div></div>
+          <div class="card"><h2>Hızlı erişim</h2><div class="quick">${quick.map(([st, lb]) => `<button data-step="${st}">${menuSvg(st)}<span>${lb}</span></button>`).join('')}</div></div>
         </div>
-        <div class="card">
-          <h2>Okul Nöbeti ve Sosyal Kulüpler</h2>
-          <p class="small muted" style="margin:6px 0 10px">MEB zorunlu 8 kulüp ve tematik sosyal kulüpler ile idareci muafiyetli nöbet çizelgesi.</p>
-          <div class="tray">
-            <span class="pill ok">Nöbet atanmış: ${dutyAssigned}</span>
-            <span class="pill">İdareci / Muaf: ${dutyExemptCount}</span>
-            <span class="pill">Kulüp atanmış: ${clubAssigned}</span>
+        <div class="dash-col">
+          <div class="card">
+            <div class="row" style="justify-content:space-between"><h2>Kurulum ilerlemesi</h2><span class="small muted">${doneCnt} / ${steps.length} adım</span></div>
+            <div class="bar" style="margin-top:8px"><i style="width:${pct}%"></i></div>
+            <div class="setup">${steps.map(([st, lb, done]) => `<button class="${done ? 'done' : ''}" data-step="${st}"><span class="chk">${done ? '✓' : ''}</span>${lb}<span class="st">${done ? 'Tamam' : 'Eksik'}</span></button>`).join('')}</div>
           </div>
-          <div class="row" style="margin-top:12px"><button class="btn sm" data-act="goDutyTab">Nöbet ve Kulüp Düzenle</button></div>
+          <div class="card"><h2>Okul nöbeti ve sosyal kulüpler</h2>
+            <div class="tray" style="margin:10px 0"><span class="pill ok">Nöbet atanmış: ${dutyAssigned}</span><span class="pill">İdareci / muaf: ${dutyExemptCount}</span><span class="pill">Kulüp atanmış: ${clubAssigned}</span></div>
+            <button class="btn sm" data-act="goDutyTab">Nöbet ve Kulüp Düzenle</button></div>
         </div>
-      </div>
-      <div class="card" style="margin-top:14px"><h2>Program Ön Kontrol Özeti</h2><div class="diag" style="margin-top:10px">${diagHtml()}</div></div>`;
+      </div>`;
   }
 
   /* 2. Okul Ayarları */
@@ -1993,7 +1998,7 @@
       <div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div>
           <b style="font-size:14px">Çarşaf Müsaitlik &amp; Boş Gün Oluşturma (${S.teachers.length} Öğretmen)</b>
-          <div class="small muted" style="margin-top:3px"><b>Manuel Gün Kapatma ↔ Otomatik Boş Gün (1–4) Uyumu:</b> <b>Otomatik Boş Gün / Maksimum Boş Gün</b> esnek hedeftir, tek başına <b>asla çakışma çıkarmaz</b>. Manuel kapatılan günler ise kesin yasaktır; manuel gün kapattığınızda sistem öğretmenin otomatik hedefini kalan kapasiteye kendiliğinden uyarlar. Aynı günü (ör. Cuma) çok sayıda öğretmende manuel kapatmamak için aşağıdaki <b>Günlük Arz Dengesi</b> etiketlerini takip edin.</div>
+          <details class="how"><summary>Manuel kapatma ve otomatik boş gün birlikte nasıl çalışır?</summary><div class="small muted" style="margin-top:3px"><b>Manuel Gün Kapatma ↔ Otomatik Boş Gün (1–4) Uyumu:</b> <b>Otomatik Boş Gün / Maksimum Boş Gün</b> esnek hedeftir, tek başına <b>asla çakışma çıkarmaz</b>. Manuel kapatılan günler ise kesin yasaktır; manuel gün kapattığınızda sistem öğretmenin otomatik hedefini kalan kapasiteye kendiliğinden uyarlar. Aynı günü (ör. Cuma) çok sayıda öğretmende manuel kapatmamak için aşağıdaki <b>Günlük Arz Dengesi</b> etiketlerini takip edin.</div></details>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap">
           <button class="btn sm free-pill" data-act="autoFreeDaysMaxSolver" ${S.teachers.length ? '' : 'disabled'} title="Her uygun öğretmenin yüküne göre mümkün olan maksimum (1–4) boş gün hedefini atar">Maksimum Boş Gün Hedefle (1–4)</button>
@@ -2256,7 +2261,7 @@
           <label class="f">Günlük en fazla ders<input type="number" min="1" max="12" data-t="${t.id}" data-f="dmax" value="${t.dmax}"></label>
           <label class="f">En fazla ardışık (0 = sınırsız)<input type="number" min="0" max="12" data-t="${t.id}" data-f="cmax" value="${t.cmax}"></label>
           <label class="f">Haftalık üst sınır (okul: ${EP.schoolWeeklyMax(S)} sa)<input type="number" min="1" max="${Math.max(60, EP.schoolWeeklyMax(S))}" data-t="${t.id}" data-f="wmax" value="${t.wmax || EP.schoolWeeklyMax(S)}"></label>
-          <label class="f">Nöbet durumu<span class="row small" style="min-height:40px;padding:0 8px;border:1px solid var(--line);border-radius:9px"><input type="checkbox" data-t="${t.id}" data-f="dutyExempt" ${tExempt ? 'checked' : ''} ${tAdmin ? 'disabled' : ''}> ${tExempt ? esc(EP.dutyExemptReason(S, t)) : 'Öğretmen nöbeti tutar'}</span></label>
+          <label class="f">Nöbet durumu<span class="row small" style="min-height:34px;padding:0 8px;border:1px solid var(--btnBdr);border-radius:6px;flex-wrap:nowrap;line-height:1.2"><input type="checkbox" data-t="${t.id}" data-f="dutyExempt" ${tExempt ? 'checked' : ''} ${tAdmin ? 'disabled' : ''}> ${tExempt ? esc(EP.dutyExemptReason(S, t)) : 'Öğretmen nöbeti tutar'}</span></label>
           ${tExempt ? '' : `<label class="f">Nöbet günü<select data-t="${t.id}" data-f="dutyD"><option value="">—</option>${GUN.slice(0, +S.school.D).map((g, d) => `<option value="${d}" ${EP.dutyOf(t).d === d ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
           <label class="f">Nöbet yeri<select data-t="${t.id}" data-f="dutyP">${pl.map(p => `<option ${(t.dutyP || pl[0]) === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>`}
           <label class="f" style="grid-column:span 2">Sosyal kulüp (MEB Listesi)<select data-t="${t.id}" data-f="kulup">${EP.clubOptions(S, t.kulup || '')}</select></label>
@@ -3134,7 +3139,7 @@
           <button class="btn sm pri" data-act="bgTransferBulk" data-v="solver" ${selectedEligibleRows.length ? '' : 'disabled'} title="Seçili öğretmenlerin boş gün sayısını çözücüye esnek hedef olarak aktarır (çakışma riski oluşturmaz)">✓ Seçilenleri Çözücüye Aktar (${selectedEligibleRows.length} öğr · ${selectedTotalDays} gün)</button>
           <button class="btn sm" data-act="bgTransferBulk" data-v="respect_row" ${selectedEligibleRows.length ? '' : 'disabled'} title="Her satırdaki Gün / Aktarım Tercihi kutusunda seçtiğiniz yönteme göre (Çözücü veya Gün Kapatma) aktarır">Seçilenleri Satır Tercihiyle Aktar (${selectedEligibleRows.length})</button>
           <button class="btn sm" data-act="bgTransferBulk" data-v="close" ${selectedEligibleRows.length ? '' : 'disabled'} title="Seçili öğretmenlerin önerilen/seçilen boş günlerini 3. Öğretmenler müsaitlik tablosunda doğrudan kapatır">Seçilenlerin Boş Gününü Kapat (${selectedEligibleRows.length})</button>
-          <button class="btn sm sug-pill" data-act="bgTransferAndGoSolve" ${selectedEligibleRows.length ? '' : 'disabled'} title="Seçilenleri esnek çözücü hedefi olarak aktarır ve doğrudan 7. Dağıtım ve Program ekranına geçer">Aktar ve Dağıtıma Geç →</button>
+          <button class="btn sm sug-pill" data-act="bgTransferAndGoSolve" ${selectedEligibleRows.length ? '' : 'disabled'} title="Seçilenleri esnek çözücü hedefi olarak aktarır ve doğrudan 7. Ders Dağıtımı ekranına geçer">Aktar ve Dağıtıma Geç →</button>
           <button class="btn sm ghost" data-act="bgTransferBulk" data-v="reset" ${selectedRows.length ? '' : 'disabled'}>Seçilenlerin Hedefini Sıfırla</button>
         </div>
       </div>
@@ -3781,7 +3786,7 @@
     </div>`;
   }
 
-  /* 7. Dağıtım ve Program (Otomatik Dağıtım + Elle Düzenleme + Toplu Kilitleme tek ekranda) */
+  /* 7. Ders Dağıtımı (Otomatik Dağıtım + Elle Düzenleme + Toplu Kilitleme tek ekranda) */
   function lockToolsCard() {
     const lk = EP.lockedIds(S).length;
     return `<details class="card" style="margin-bottom:12px;padding:12px 16px"><summary><b>Toplu kilitleme araçları</b> <span class="small muted">· ${lk} kilitli blok · öğretmen, sınıf veya gün bazlı toplu kilitleme</span></summary>
@@ -4028,7 +4033,11 @@
     const warns = pc.filter(x => x.lvl === 'warn').length;
     const lkCnt = EP.lockedIds(S).length;
     const plansCnt = Array.isArray(S.savedPlans) ? S.savedPlans.length : 0;
-    const dtool = S.ui.dtool || (errs ? 'diag' : '');
+    // Dağıtım tamamlandığında veya sürerken açık kalan "Çözüm Önerileri" paneli kendiliğinden kapanır
+    const unplacedNow = running ? 0 : o.un.length;
+    if (S.ui.dtool === 'sug' && lastUnplacedCnt > 0 && unplacedNow === 0) { S.ui.dtool = ''; relax = running === 'relax' ? relax : null; }
+    if (!running) lastUnplacedCnt = o.un.length;
+    const dtool = S.ui.dtool || (errs && !running ? 'diag' : '');
     const dirty = hasPendingScheduleChanges();
     const dirtyMenus = (S.pendingChangeMenus && S.pendingChangeMenus.length) ? S.pendingChangeMenus.join(', ') : 'Program girdileri';
     const freeRec = getFreeDayRec();
@@ -4044,9 +4053,19 @@
 
     // Kompakt üst başlık + yan yana alternatif sekmeler (Tablonun ilk ekranda tam görünmesi için yüksekliği optimize edildi)
     const wsHeader = `<div class="ws-head">
-      <div class="row" style="gap:10px;align-items:baseline;flex-wrap:wrap">
-        <h1>Dağıtım ve Program</h1>
-        <span class="small muted">Alternatif sekmelerde bağımsız dağıtım yapın · Dolu derse çift tıklayarak kilitleyin/açın</span>
+      <div class="row" style="gap:6px 14px">
+        <h1>Ders Dağıtımı</h1>
+        <div class="tabs" style="display:inline-flex;flex-wrap:wrap">
+        ${plans
+          ? plans.map(p => {
+              const isM = p.id === S.activeAltId;
+              const isOn = p.id === curTabId;
+              const st = isOn ? { pl, tot } : (p.stats || { pl: 0, tot });
+              return `<button data-act="altSwitch" data-id="${p.id}" class="${isOn ? 'on' : ''}" ${running ? 'disabled' : ''}>${isM ? '★ ' : ''}${esc(p.name)} <span class="small muted" style="font-weight:500">(${st.pl}/${st.tot})</span></button>`;
+            }).join('')
+          : `<button class="on">★ Ana Program <span class="small muted" style="font-weight:500">(${pl}/${tot})</span></button>`}
+        <button data-act="altAddTab" ${running ? 'disabled' : ''} style="color:var(--info);font-weight:700" title="Mevcut Ana Programı bozmadan yeni bir alternatif çalışma sekmesi aç">+ Yeni Alternatif</button>
+      </div>
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap">
         ${plans && curPlan && !isMainTab ? (() => {
@@ -4066,26 +4085,13 @@
         })() : (plans && curPlan ? `<span class="pill ok">★ Aktif Ana Program</span>
           ${(plans.length >= 2 || plansCnt > 0) ? `<button class="btn sm" data-act="comparePlans" data-a="${esc(mainPlan.id)}" data-b="${esc((plans.find(p => p.id !== mainPlan.id) || {}).id || '')}" ${running ? 'disabled' : ''}>⇄ Karşılaştır</button>` : ''}` : '')}
       </div>
-    </div>
-    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
-      <div class="tabs" style="display:inline-flex;flex-wrap:wrap">
-        ${plans
-          ? plans.map(p => {
-              const isM = p.id === S.activeAltId;
-              const isOn = p.id === curTabId;
-              const st = isOn ? { pl, tot } : (p.stats || { pl: 0, tot });
-              return `<button data-act="altSwitch" data-id="${p.id}" class="${isOn ? 'on' : ''}" ${running ? 'disabled' : ''}>${isM ? '★ ' : ''}${esc(p.name)} <span class="small muted" style="font-weight:500">(${st.pl}/${st.tot})</span></button>`;
-            }).join('')
-          : `<button class="on">★ Ana Program <span class="small muted" style="font-weight:500">(${pl}/${tot})</span></button>`}
-        <button data-act="altAddTab" ${running ? 'disabled' : ''} style="color:var(--info);font-weight:700" title="Mevcut Ana Programı bozmadan yeni bir alternatif çalışma sekmesi aç">+ Yeni Alternatif</button>
-      </div>
     </div>`;
 
     const changeBanner = dirty ? `<div class="msg warn" id="changeAlertBanner" style="margin-bottom:12px">
       <span class="ic">!</span>
       <div>
         <b>Değişiklik Algılandı (${esc(dirtyMenus)}) — Yeniden Dağıtım Önerilir</b>
-        <div class="sug">Mevcut programınız son değişikliklerden önce dağıtılmıştı. Değişiklikleri mevcut programınızı bozmadan yeni bir sekmede denemek için <b>+ Yeni Alternatif</b> açabilir, doğrudan <b>Baştan dağıt</b> yapabilir veya uyarıyı geçici olarak kapatabilirsiniz.</div>
+        <div class="sug">Program bu değişikliklerden önce dağıtılmıştı. Bozmadan denemek için yeni alternatif açın veya yeniden dağıtın.</div>
       </div>
       <div class="row" style="gap:6px;flex-wrap:nowrap">
         <button class="btn sm pri" data-act="altAddTab" ${running ? 'disabled' : ''}>+ Yeni Alternatif Aç</button>
@@ -4101,27 +4107,21 @@
     </div>` : '';
 
     const eng = `<div class="ws-cmd">
-      <div class="row" style="justify-content:space-between;gap:8px">
-        <div class="row" style="gap:5px">
-          <button class="btn sm pri" data-act="solve" ${running || !tot ? 'disabled' : ''}>Baştan dağıt</button>
-          <button class="btn sm" data-act="fill" ${running || !o.un.length ? 'disabled' : ''} title="Önce mevcut dersleri bozmadan boşluklara yerleştirir; sığmazsa kilitli dersleri koruyarak en az kaydırmayla tamamlar">Dağıtılmayanları dağıt</button>
-          <button class="btn sm" data-act="improve" ${running || !pl || !tot ? 'disabled' : ''} title="Mevcut yerleşimi bozmadan tüm optimizasyon motorlarını kullanarak öğretmen boşluklarını (0 pencere), boş günleri ve günlük dengeyi maksimum iyileştirir">İyileştir</button>
-          ${running ? `<button class="btn sm danger-ghost" data-act="stop">Durdur</button>
-          <button class="btn sm" data-act="maxFinish" title="Şu ana kadar dağıtılan dersleri şablona işler ve bitirir; yerleşmeyenler altta listelenir">Maksimumda bitir</button>` : ''}
-          <button class="btn sm" data-act="quickSavePlan" ${running || !pl ? 'disabled' : ''} title="Mevcut ders dağıtımını kayıtlı dağıtımlar listesine ekler (Ctrl+S)">Dağıtımı Kaydet</button>
-          <button class="btn sm ghost" data-act="verify">Kontrol et</button>
-          <button class="btn sm danger-ghost" data-act="clearPlan" ${running || !pl ? 'disabled' : ''}>Temizle</button>
-        </div>
-        <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-          <label class="chip ${S.ui.autoFreeDays ? 'on' : ''}" style="min-height:31px" title="Öğretmenler sayfasındaki 'Otomatik Boş Gün (1–4)' seçimleriyle paralel çalışır; kısıtlar elverdiğince her öğretmene mümkün olan maksimum boş günü (1–4) oluşturur">
+      <div class="ws-bar">
+        <div class="ws-grp"><button class="btn pri ws-main" data-act="solve" ${running || !tot ? 'disabled' : ''}>Baştan dağıt</button>${running ? `<button class="btn sm danger-ghost" data-act="stop">Durdur</button>
+          <button class="btn sm" data-act="maxFinish" title="Şu ana kadar dağıtılan dersleri şablona işler ve bitirir; yerleşmeyenler altta listelenir">Maksimumda bitir</button>` : ''}<button class="btn sm" data-act="fill" ${running || !o.un.length ? 'disabled' : ''} title="Önce mevcut dersleri bozmadan boşluklara yerleştirir; sığmazsa kilitli dersleri koruyarak en az kaydırmayla tamamlar">Dağıtılmayanları dağıt</button><button class="btn sm" data-act="improve" ${running || !pl || !tot ? 'disabled' : ''} title="Mevcut yerleşimi bozmadan tüm optimizasyon motorlarını kullanarak öğretmen boşluklarını (0 pencere), boş günleri ve günlük dengeyi maksimum iyileştirir">İyileştir</button></div>
+        <span class="ws-sep"></span>
+        <div class="ws-grp"><button class="btn sm" data-act="quickSavePlan" ${running || !pl ? 'disabled' : ''} title="Mevcut ders dağıtımını kayıtlı dağıtımlar listesine ekler (Ctrl+S)">Dağıtımı Kaydet</button><button class="btn sm ghost" data-act="verify">Kontrol et</button><button class="btn sm danger-ghost" data-act="clearPlan" ${running || !pl ? 'disabled' : ''}>Temizle</button></div>
+        <div class="ws-opt">
+          <label class="chip ${S.ui.autoFreeDays ? 'on' : ''}" title="Öğretmenler sayfasındaki 'Otomatik Boş Gün (1–4)' seçimleriyle paralel çalışır; kısıtlar elverdiğince her öğretmene mümkün olan maksimum boş günü (1–4) oluşturur">
             <input type="checkbox" data-ui="autoFreeDays" ${S.ui.autoFreeDays ? 'checked' : ''}> Maksimum boş gün${solverTargetCnt ? ` <span class="small muted">(${solverTargetCnt} öğr.)</span>` : ''}
           </label>
-          <select data-ui="prio" style="min-height:31px;font-size:12.4px" aria-label="Öncelik" title="Öğretmen boşluk (pencere) azaltma düzeyi">
+          <select data-ui="prio" aria-label="Öncelik" title="Öğretmen boşluk (pencere) azaltma düzeyi">
             <option value="gaps_max" ${curPrio === 'gaps_max' ? 'selected' : ''}>Öğretmen boşluklarını maksimum azalt (0 pencere)</option>
             <option value="gaps" ${curPrio === 'gaps' ? 'selected' : ''}>Boşlukları azalt (dengeli)</option>
             <option value="bal" ${curPrio === 'bal' ? 'selected' : ''}>Günlere dengeli dağıt</option>
           </select>
-          <select data-ui="time" style="min-height:31px;font-size:12.4px" aria-label="Süre sınırı" title="Süre sınırı (Otomatik seçildiğinde dağıtım tamamlanınca çalışma kendiliğinden biter)">${EP.TIME_PRESETS.map(([v, l]) => `<option value="${v}" ${(S.ui.time == null ? -1 : Number(S.ui.time)) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select data-ui="time" aria-label="Süre sınırı" title="Süre sınırı (Otomatik seçildiğinde dağıtım tamamlanınca çalışma kendiliğinden biter)">${EP.TIME_PRESETS.map(([v, l]) => `<option value="${v}" ${(S.ui.time == null ? -1 : Number(S.ui.time)) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         </div>
       </div>
       <div class="ws-stats">
@@ -4132,12 +4132,12 @@
       </div></div>`;
 
     const toolBar = `<div class="dtools">
-      <button class="btn sm ${errs ? 'err-pill' : ''} ${dtool === 'diag' ? 'on' : ''}" data-act="dtool" data-v="diag">Ön Kontrol: ${errs ? errs + ' çakışma' : warns ? 'çakışma yok, ' + warns + ' uyarı' : 'temiz ✓'}</button>
-      <button class="btn sm sug-pill ${dtool === 'sug' ? 'on' : ''}" data-act="dtool" data-v="sug" title="Dağıtılamayan dersler için öğretmen, sınıf, gün ve kural bazlı çözüm önerileri">Çözüm Önerileri${o.un.length ? ` (${o.un.length} blok)` : errs ? ` (${errs} çakışma)` : ''}</button>
-      <button class="btn sm free-pill ${dtool === 'freeday' ? 'on' : ''}" data-act="dtool" data-v="freeday" title="Öğretmen yükü, okul yükü ve Öğretmenler sayfası (1–4) hedefleriyle bağlantılı akıllı boş gün yönetimi">Boş Gün &amp; Maks. Öneri${freeRecCnt || solverTargetCnt ? ` (${freeRecCnt || solverTargetCnt})` : ''}</button>
+      <button class="btn sm ${errs ? 'err-pill' : ''} ${dtool === 'diag' ? 'on' : ''}" data-act="dtool" data-v="diag" title="Ön kontrol: ${errs} çakışma, ${warns} uyarı">Ön Kontrol ${errs ? `<span class="cnt">${errs} çakışma</span>` : warns ? `<span class="cnt">${warns} uyarı</span>` : '<span class="cnt">temiz ✓</span>'}</button>
+      <button class="btn sm sug-pill ${dtool === 'sug' ? 'on' : o.un.length && !running ? 'need' : ''}" data-act="dtool" data-v="sug" title="Dağıtılamayan dersler için öğretmen, sınıf, gün ve kural bazlı çözüm önerileri">Çözüm Önerileri${o.un.length ? ` <span class="cnt">${o.un.length}</span>` : errs ? ` <span class="cnt">${errs}</span>` : ''}</button>
+      <button class="btn sm free-pill ${dtool === 'freeday' ? 'on' : ''}" data-act="dtool" data-v="freeday" title="Öğretmen yükü, okul yükü ve Öğretmenler sayfası (1–4) hedefleriyle bağlantılı akıllı boş gün yönetimi">Boş Gün Yönetimi${freeRecCnt || solverTargetCnt ? ` <span class="cnt">${freeRecCnt || solverTargetCnt}</span>` : ''}</button>
       <button class="btn sm ${dtool === 'reh' ? 'on' : ''}" data-act="dtool" data-v="reh">Ortak Rehberlik Saati</button>
-      <button class="btn sm ${dtool === 'lock' ? 'on' : ''}" data-act="dtool" data-v="lock">Toplu Kilitleme (${lkCnt})</button>
-      <button class="btn sm ${dtool === 'saved' ? 'on' : ''}" data-act="dtool" data-v="saved">Kayıtlı Dağıtımlar (${plansCnt})</button>
+      <button class="btn sm ${dtool === 'lock' ? 'on' : ''}" data-act="dtool" data-v="lock">Toplu Kilitleme${lkCnt ? ` <span class="cnt">${lkCnt}</span>` : ''}</button>
+      <button class="btn sm ${dtool === 'saved' ? 'on' : ''}" data-act="dtool" data-v="saved">Kayıtlı Dağıtımlar${plansCnt ? ` <span class="cnt">${plansCnt}</span>` : ''}</button>
       ${((plans && plans.length >= 2) || plansCnt) ? `<button class="btn sm ghost" data-act="comparePlans">⇄ Karşılaştır</button>` : ''}
     </div>`;
 
@@ -4159,7 +4159,7 @@
     }
 
     const showCompMini = !running && pl > 0 && (pl === tot || pl > lkCnt || Boolean(L));
-    return wsHeader + changeBanner + altInfoStrip + eng + (showCompMini ? ruleComplianceCardHtml(false) : '') + toolBar + activePanel + board(o, true) + reasonsHtml(o);
+    return `<div class="ws">${wsHeader + changeBanner + altInfoStrip + eng + toolBar + activePanel + board(o, true) + (showCompMini ? ruleComplianceCardHtml(false) : '') + reasonsHtml(o)}</div>`;
   }
 
   /* 8. Haftalık Ders Programları */
@@ -5282,12 +5282,12 @@
     const bKey = hasErrDot + '|' + Object.entries(badges).map(([k, v]) => v ? `${k}:${v.txt}:${v.cls}` : '').join(',');
     if (!menuEl.firstElementChild || _lastSideMenuKey !== bKey) {
       _lastSideMenuKey = bKey;
-      const menuGroups = { dashboard: 'Kurulum', auto_schedule: 'Program & Analiz', duty: 'Yönetim & Çıktı', backup_sync: 'Sistem' };
+      const menuGroups = { school: 'Okul Yönetimi', constraints: 'Program Planlama', duty: 'Yönetim ve Belgeler', account: 'Sistem' };
       menuEl.innerHTML = EP.MENUS.map((m, i) => {
         const b = badges[m[0]];
         const bHtml = b ? `<b class="mbdg ${b.cls || ''}"${b.title ? ` title="${esc(b.title)}"` : ''}>${esc(b.txt)}</b>` : '';
         return (menuGroups[m[0]] ? `<div class="menu-grp">${menuGroups[m[0]]}</div>` : '') +
-          `<a href="#${m[0]}" class="${step === m[0] ? 'on' : ''}" data-step="${m[0]}">${menuSvg(m[0])}<i>${i + 1}</i><span>${m[1]}</span>${bHtml}</a>`;
+          `<a href="#${m[0]}" class="${step === m[0] ? 'on' : ''}" data-step="${m[0]}" title="${m[1]}">${menuSvg(m[0])}<i>${i + 1}</i><span>${m[1]}</span>${bHtml}</a>`;
       }).join('');
     } else {
       menuEl.querySelectorAll('a[data-step]').forEach(el => el.classList.toggle('on', el.dataset.step === step));
@@ -5332,7 +5332,7 @@
     }
     const curM = EP.MENUS.find(m => m[0] === step);
     const pgEl = $('#topPageName');
-    if (pgEl) pgEl.textContent = curM ? curM[1] : 'Dağıtım ve Program';
+    if (pgEl) pgEl.textContent = curM ? curM[1] : 'Ders Dağıtımı';
     const sfEl = $('#sideFoot');
     if (sfEl) {
       const mem = isMember();
@@ -5376,7 +5376,7 @@
     if (ALT_EDIT_STEPS.includes(step) && Array.isArray(S.altPlans) && S.altPlans.length > 1 && S.ui.altTabId && S.ui.altTabId !== S.activeAltId) {
       const ap = S.altPlans.find(p => p.id === S.ui.altTabId);
       if (ap) {
-        viewHtml = `<div class="msg info" style="margin-bottom:12px"><span class="ic">i</span><div><b>“${esc(ap.name)}” alternatifi üzerinde çalışıyorsunuz</b><div class="sug">Bu menüdeki değişiklikler yalnızca bu alternatife uygulanır; Ana Program etkilenmez. Bitince <b>Dağıtım ve Program</b> sayfasında bu alternatif için Baştan dağıt yapın.</div></div><div class="row" style="gap:6px"><button class="btn sm pri" data-step="auto_schedule">Dağıtıma Dön</button></div></div>` + viewHtml;
+        viewHtml = `<div class="msg info" style="margin-bottom:12px"><span class="ic">i</span><div><b>“${esc(ap.name)}” alternatifi üzerinde çalışıyorsunuz</b><div class="sug">Bu menüdeki değişiklikler yalnızca bu alternatife uygulanır; Ana Program etkilenmez. Bitince <b>Ders Dağıtımı</b> sayfasında bu alternatif için Baştan dağıt yapın.</div></div><div class="row" style="gap:6px"><button class="btn sm pri" data-step="auto_schedule">Dağıtıma Dön</button></div></div>` + viewHtml;
       }
     }
     $('#view').innerHTML = viewHtml;
