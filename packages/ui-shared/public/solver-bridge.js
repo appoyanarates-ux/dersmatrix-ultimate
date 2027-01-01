@@ -75,7 +75,7 @@
     return {
       v: 3,
       schemaVersion: 3,
-      appVersion: '2.9.15',
+      appVersion: '2.9.16',
       id: uid(),
       revision: 1,
       updatedAt: new Date().toISOString(),
@@ -477,7 +477,7 @@
     const cleanUiState = sanitizeExportProject(S);
     return {
       schemaVersion: 3,
-      appVersion: '2.9.15',
+      appVersion: '2.9.16',
       id: S.id || uid(),
       revision: Number(S.revision || 1),
       updatedAt: new Date().toISOString(),
@@ -1978,6 +1978,16 @@
           lvl: 'err', grp: true, go: 'teachers', id: needers[0] && needers[0].t.id,
           msg: `${dayList(S, mask)}: ${needers.map(x => esc(x.t.name)).slice(0, 4).join(', ')} başka günlere sığmayan toplam ${tneed} saati bu günlere koymak zorunda, ama sınıflarda ${room} saat var.`,
           sug: 'Öneri: bu öğretmenlerin diğer günlerdeki kapalı saatlerinden bazılarını açın.'
+        });
+      } else if ((mask & (mask - 1)) === 0 && demand > 0 && demand === supply && lack.length) {
+        // Tek günde hiç pay yok: açık her öğretmen o gün alabileceği en fazla saate girmek zorunda
+        const d = Math.log2(mask);
+        const openT = T.filter(x => x.load && x.op.per[d] > 0);
+        lack.sort((a, b) => b.gain - a.gain);
+        out.push({
+          lvl: 'warn', tight: true, go: 'teachers', id: lack[0].x.t.id,
+          msg: `${dayList(S, mask)}: sınıflarda ${demand} ders saati dolmalı, açık öğretmenler de en fazla ${supply} saat girebiliyor. Hiç pay yok; ${openT.map(x => esc(x.t.name)).slice(0, 5).join(', ')} o gün alabileceği her saate girmek zorunda. Blok düzeni yüzünden tam dağıtım imkânsız olabilir.`,
+          sug: `Öneri: ${dayList(S, mask)} için bir öğretmenin en az 1 kapalı saatini açın (${lack.slice(0, 4).map(l => esc(l.x.t.name)).join(', ')}).`
         });
       }
     }
@@ -5990,7 +6000,7 @@
             address: `3. Öğretmenler ve Müsaitlik → ${t.name} → Müsaitlik Çarşafı → ${dn} (${bestClosedCnt} kapalı saat)`,
             title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Öğretmen Kapasite Açığı (${tLoad - tOp.tot} saat eksik)`,
             detail: `${t.name} öğretmenine ${tLoad} saat ders atanmış fakat açık müsait saati yalnızca ${tOp.tot} saat! Matematiksel olarak en az ${tLoad - tOp.tot} kapalı saati açılmalıdır.`,
-            impact: `${dn} günü açıldığında (+${bestClosedCnt} saat) kapasite açığı kapanır; ardından Baştan Dağıt ile %100 yerleşir.`,
+            impact: `${dn} günü açıldığında (+${bestClosedCnt} saat) kapasite açığı azalır; ardından Baştan Dağıt ile yeniden deneyin.`,
             actions: [
               { act: 'openTeacherDay', label: `${t.name} · ${dn} Gününü Aç (+${bestClosedCnt} sa)`, pri: true, data: { id: t.id, d: bestClosedDay } },
               { act: 'goFix', label: 'Müsaitlik Çarşafına Git →', data: { go: 'teachers', id: t.id } }
@@ -6026,7 +6036,7 @@
             address: `3. Öğretmenler ve Müsaitlik → ${t.name} → Müsaitlik Çarşafı → ${dn}`,
             title: `${cls.name} · ${subjName} (${b.len} sa · ${t.name}) — Çoklu Zincir Darboğazı (${dn} Kapalı)`,
             detail: `${cls.name} sınıfının boş kalan saatlerinde ${t.name} öğretmeni başka sınıflarda derste; diğer günlerde ise ${t.name} öğretmeninin ${dn} (${bestClosedCnt} sa) kapalılığı zincirleme kaydırmayı kilitliyor.`,
-            impact: `${t.name} için ${dn} gününü açıp Baştan Dağıt yaptığınızda veya Otomatik Deneme çalıştırdığınızda zincir çözülür.`,
+            impact: `${dn} gününü açmak yer kazandırabilir, ancak tüm programı tamamladığı doğrulanmadı. Emin olmak için Otomatik Deneme’yi çalıştırın.`,
             actions: [
               { act: 'openTeacherDay', label: `${t.name} · ${dn} Gününü Aç (+${bestClosedCnt} sa)`, pri: true, data: { id: t.id, d: bestClosedDay } },
               { act: 'relax', label: 'Otomatik Deneme ile Kesin Öğretmeni Bul', data: {} },
@@ -6096,6 +6106,18 @@
     sortByPrio(other);
 
     const guaranteedCount = directFixes.filter(f => f.guaranteed).length;
+    // Ders bazlı öneri yalnızca o dersi doğrular. Bütün yerleşmeyenler karşılanıyorsa program tamamlanır ('full');
+    // aksi hâlde veya çözümsüzlük kanıtlandıysa yalnızca tek dersi yerleştirir ('single').
+    const provenInfeasible = Boolean(extraDiag && extraDiag.provenInfeasible);
+    const coversAll = !provenInfeasible && guaranteedCount === o.un.length;
+    for (const f of directFixes) {
+      if (!f.guaranteed) continue;
+      f.scope = coversAll ? 'full' : 'single';
+      if (!coversAll) {
+        f.title = String(f.title || '').replace('Kesin Çözüm', 'Tek Ders Çözümü');
+        f.impact = String(f.impact || '').replace('KESİN ÇÖZÜM', 'YALNIZCA BU DERS') + ' Diğer yerleşmeyen dersleri çözmez.';
+      }
+    }
 
     return {
       totalUnplaced: o.un.length,
@@ -6108,6 +6130,8 @@
         dayCount: byDay.length,
         otherCount: other.length
       },
+      provenInfeasible,
+      coversAll,
       directFixes,
       byBlock,
       byTeacher,

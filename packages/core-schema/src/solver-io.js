@@ -173,6 +173,7 @@ export function buildSolverInput(project, options = {}) {
       passLevel: Number(options.passLevel ?? 1),
       autoFreeDayForOpenTeachers: Boolean(options.autoFreeDayForOpenTeachers || project.ui?.autoFreeDays),
       findPartialOnInfeasible: Boolean(options.findPartialOnInfeasible),
+      findVerifiedFixes: Boolean(options.findVerifiedFixes),
       stopWhenComplete: Boolean(options.stopWhenComplete),
       autoStopGraceSeconds: Number(options.autoStopGraceSeconds ?? 1.2),
       improveMode: Boolean(options.improveMode),
