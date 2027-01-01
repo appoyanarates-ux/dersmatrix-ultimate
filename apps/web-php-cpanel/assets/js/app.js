@@ -53,7 +53,7 @@
   let bootSolveRunning = false;
   let lastInfeasibleDiag = null;
   let lastInfeasibleHash = '';
-  let lastUnplacedCnt = 0;
+  let lastUnplacedCnt = 1; // açılışta 1: dolu programda kayıttan kalan öneri paneli de kapanır
   /* Tanı yalnızca üretildiği ayarlar için geçerlidir; ayar değişince gösterilmez */
   function diagHash() {
     const locks = Object.keys(S.place || {}).filter(k => S.place[k] && S.place[k].lock).sort().map(k => `${k}@${S.place[k].d}-${S.place[k].p}`).join(',');
@@ -787,7 +787,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '2.9.16';
+  const APP_VER = (bridge && bridge.appVersion) || '3.0.0';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -2261,7 +2261,7 @@
           <label class="f">Günlük en fazla ders<input type="number" min="1" max="12" data-t="${t.id}" data-f="dmax" value="${t.dmax}"></label>
           <label class="f">En fazla ardışık (0 = sınırsız)<input type="number" min="0" max="12" data-t="${t.id}" data-f="cmax" value="${t.cmax}"></label>
           <label class="f">Haftalık üst sınır (okul: ${EP.schoolWeeklyMax(S)} sa)<input type="number" min="1" max="${Math.max(60, EP.schoolWeeklyMax(S))}" data-t="${t.id}" data-f="wmax" value="${t.wmax || EP.schoolWeeklyMax(S)}"></label>
-          <label class="f">Nöbet durumu<span class="row small" style="min-height:40px;padding:0 8px;border:1px solid var(--line);border-radius:9px"><input type="checkbox" data-t="${t.id}" data-f="dutyExempt" ${tExempt ? 'checked' : ''} ${tAdmin ? 'disabled' : ''}> ${tExempt ? esc(EP.dutyExemptReason(S, t)) : 'Öğretmen nöbeti tutar'}</span></label>
+          <label class="f">Nöbet durumu<span class="row small" style="min-height:34px;padding:0 8px;border:1px solid var(--btnBdr);border-radius:6px;flex-wrap:nowrap;line-height:1.2"><input type="checkbox" data-t="${t.id}" data-f="dutyExempt" ${tExempt ? 'checked' : ''} ${tAdmin ? 'disabled' : ''}> ${tExempt ? esc(EP.dutyExemptReason(S, t)) : 'Öğretmen nöbeti tutar'}</span></label>
           ${tExempt ? '' : `<label class="f">Nöbet günü<select data-t="${t.id}" data-f="dutyD"><option value="">—</option>${GUN.slice(0, +S.school.D).map((g, d) => `<option value="${d}" ${EP.dutyOf(t).d === d ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
           <label class="f">Nöbet yeri<select data-t="${t.id}" data-f="dutyP">${pl.map(p => `<option ${(t.dutyP || pl[0]) === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>`}
           <label class="f" style="grid-column:span 2">Sosyal kulüp (MEB Listesi)<select data-t="${t.id}" data-f="kulup">${EP.clubOptions(S, t.kulup || '')}</select></label>

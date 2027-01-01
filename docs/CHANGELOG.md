@@ -1,5 +1,16 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
+## [3.0.0] - 2027-01-02
+
+### Professional UI Edition
+- **Yeni görünüm**: Ortak renk, yazı, buton, form, tablo ve kart sistemi; açık ve koyu tema. “Klasik Antrasit” görünümü korunur.
+- **Menü**: 15 bölüm dört grupta toplanır; simge görünümüne daraltılabilir. “Dağıtım ve Program” bölümünün adı “Ders Dağıtımı” oldu.
+- **Ana Panel**: Gerçek verilerle özet, kurulum ilerlemesi, ön kontrol ve hızlı erişim.
+- **Ders Dağıtımı**: Komutlar gruplandı, tablo alanı büyüdü, araç panelleri sadeleşti.
+- **Raporlar**: Önizleme solda, belge ayarları sağda. Resmî belge şablonları değişmedi.
+- **Düzeltme**: Dağıtım tamamlandığında ya da yeniden başladığında eski çözüm önerileri ekranda kalmaz.
+- Dağıtım motorları, kurallar ve kayıt biçimi değişmedi.
+
 ## [2.9.16] - 2027-01-01
 
 ### Ön Kontrol ve Çözüm Önerileri Düzeltmeleri
