@@ -3772,8 +3772,8 @@
         </div>
       </div>
       ${notSolvedBanner}
-      ${precheckErrBanner}
       ${relaxHtml() ? `<div class="msg info" style="margin-top:10px"><span class="ic">?</span><div><b>Programı Tamamlayan Değişiklikler</b>${relaxHtml()}</div><span></span></div>` : ''}
+      ${precheckErrBanner}
       <div class="tabs" style="margin:10px 0 10px;display:inline-flex;flex-wrap:wrap">
         ${sugTabs.map(([k, lbl, arr]) => `<button data-act="sugTab" data-v="${k}" class="${curSugTab === k ? 'on' : ''}">${lbl} (${arr.length})</button>`).join('')}
       </div>
