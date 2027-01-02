@@ -1928,14 +1928,29 @@
       const tSplitL = tCards.some(cd => clsUsesLunch((S.classes || []).find(cl => cl.id === cd.classId)));
       for (let minLen = 2; minLen <= P; minLen++) {
         let need = 0;
-        for (const cd of tCards) need += cardMinBlocksGe(cd, minLen);
-        if (!need) continue;
+        let now = 0;
+        for (const cd of tCards) {
+          need += cardMinBlocksGe(cd, minLen);
+          now += String(cd.pattern || '').split('+').filter(h => +h >= minLen).length;
+        }
+        if (!need && !now) continue;
         const cap = maxSegCap(x.t.av, x.t.dmax || P, minLen, tSplitL);
         if (need > cap) {
           out.push({
             lvl: 'err',
             msg: `${esc(x.t.name)}: En az ${need} adet ${minLen}+ saatlik blok atanmış, ancak öğretmenin açık bitişik saatlerine en fazla ${cap} adet sığabiliyor.`,
             sug: `Öğretmenin kapalı saatlerini açın veya bazı ${minLen} saatlik blokları 1+1 olarak bölün.`,
+            go: 'teachers',
+            id: x.t.id
+          });
+          break;
+        }
+        // Otomatik blok modunda imkânsız değil, ama şu anki bloklar bölünmeden sığmıyor
+        if (now > cap) {
+          out.push({
+            lvl: 'warn', splitNeed: now - cap,
+            msg: `${esc(x.t.name)}: ${now} adet ${minLen}+ saatlik bloğu var, açık saatlerine en fazla ${cap} tanesi sığıyor. En az ${now - cap} blok bölünmeden program tamamlanamaz.`,
+            sug: 'Blokların bölünmesini istemiyorsanız öğretmene bir gün veya art arda birkaç saat daha açın; dağıtım da hızlanır.',
             go: 'teachers',
             id: x.t.id
           });

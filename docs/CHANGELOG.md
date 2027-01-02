@@ -1,5 +1,11 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
+## [3.0.1] - 2027-01-02
+
+- **Çözüm önerileri sırası**: Günü açan öneriler üstte; yalnızca tek saat açan öneri en altta ve “dakikalar sürebilir, bazı bloklar bölünebilir” notuyla gösterilir.
+- **Ön kontrol**: Otomatik blok modunda bir öğretmenin blokları bölünmeden açık saatlerine sığmıyorsa uyarı verir ve kaç bloğun bölüneceğini söyler.
+- **Depolama uyarısı**: Kayıt alanı dolduğunda değişiklikler artık sessizce kaybolmaz; uyarı çıkar ve üst çubukta “Kaydedilemedi” görünür.
+
 ## [3.0.0] - 2027-01-02
 
 ### Professional UI Edition
