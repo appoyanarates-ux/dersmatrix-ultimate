@@ -1886,3 +1886,27 @@ test('Ders bazlı öneriler: tüm program tamamlanmıyorsa "kesin çözüm" say�
     assert.ok(EP.precheck(S).some(x => x.tight), 'Sıfır paylı gün uyarısı bekleniyordu');
   }
 });
+
+test('Ön kontrol: otomatik blok modunda bloklar bölünmeden sığmıyorsa uyarı vermeli, bir gün açılınca susmalı', () => {
+  const EP = loadUiNamespace();
+  const S = EP.demo(false);
+  S.school.D = 5; S.school.P = 7; S.blkMode = 'auto'; S.blk = {};
+  (S.rules || []).forEach(r => { if (r.type === 'lunch') r.level = 'HIGH'; });
+  const av = {};
+  for (const d of [3, 4]) for (let p = 0; p < 7; p++) av[`${d}-${p}`] = 1;
+  S.teachers = [{ id: 't1', name: 'Beden Öğr', branch: 'Beden Eğitimi', dmax: 7, wmax: 30, av }];
+  S.classes = Array.from({ length: 10 }, (_, i) => ({ id: 'c' + i, name: '5/' + i, grade: 5, closed: [] }));
+  S.cards = S.classes.map((c, i) => ({ id: 'k' + i, classId: c.id, subj: Object.keys(S.subjects)[0], hours: 2, pattern: '2', teacherId: 't1', kind: 'zorunlu', bmode: 'auto', bpats: ['2', '1+1'] }));
+  S.place = {};
+  // 3 gün x 7 saat: günde en fazla 3 ikili blok = 9; 10 blok bölünmeden sığmaz
+  const hit = EP.precheck(S).find(x => x.splitNeed);
+  assert.ok(hit && hit.lvl === 'warn' && hit.splitNeed === 1, 'Bölünme uyarısı bekleniyordu');
+  for (const k of Object.keys(av)) if (k.startsWith('3-')) delete av[k];
+  assert.ok(!EP.precheck(S).some(x => x.splitNeed));
+  // Sabit blokta aynı durum çelişkidir
+  for (let p = 0; p < 7; p++) av['3-' + p] = 1;
+  S.cards.forEach(c => { c.bmode = 'fixed'; c.bpats = ['2']; });
+  const pc = EP.precheck(S);
+  assert.ok(pc.some(x => x.lvl === 'err' && /en fazla 9 adet/.test(x.msg)));
+  assert.ok(!pc.some(x => x.splitNeed));
+});

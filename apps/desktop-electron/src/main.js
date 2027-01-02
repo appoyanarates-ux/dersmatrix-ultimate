@@ -12,7 +12,7 @@ import { extractZipSafe } from './updater.js';
 import { computeAdaptiveWindowBounds } from './window-bounds.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.0.1';
 export const APP_NAME = 'DersMatrix Ultimate';
 
 async function loadMultiSolver() {

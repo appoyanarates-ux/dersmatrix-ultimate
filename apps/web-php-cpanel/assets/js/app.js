@@ -70,21 +70,22 @@
   /* Motorun tüm programı çözerek doğruladığı tek değişiklikleri "Uygula ve Dağıt" listesine çevirir */
   function verifiedFixList(diag) {
     const ruleNames = { subject_diff_days: 'Farklı gün kuralı', block_no_across_lunch: 'Öğle arası blok koruması', teacher_class_diff_days: 'Aynı sınıfa günde tek giriş', teacher_class_no_adjacent: 'Aynı sınıfta iki ayrı ders art arda gelmesin', teacher_class_daily_max_hours: 'Günlük azami ders saati', heavy_subjects_morning: 'Ana dersleri sabaha önceliklendir', subject_pair_diff_day: 'Aynı gün olmasın', subject_forbid_periods: 'Saat yasağı' };
-    const out = [];
+    const out = [], hours = [];
     for (const f of (diag && diag.verifiedFixes) || []) {
       if (f.kind === 'teacher_day') {
         const t = S.teachers.find(x => x.id === f.teacherId);
         if (!t) continue;
         const dn = GUN[f.day] || `Gün ${f.day + 1}`;
-        if (Number.isInteger(f.singlePeriod)) out.push({ kind: 'teacher_hour', tid: t.id, day: f.day, period: f.singlePeriod, label: `${t.name} · yalnızca ${dn} ${f.singlePeriod + 1}. dersi aç`, detail: `Tek saat açmak yetiyor. ${dn} gününün tamamını açarsanız motor daha rahat çalışır.` });
-        out.push({ kind: 'teacher_day', tid: t.id, day: f.day, label: `${t.name} · ${dn} gününü aç (+${(f.periods || []).length} saat)`, detail: 'Bu tek değişiklikle tüm dersler yerleşiyor.' });
+        const single = Number.isInteger(f.singlePeriod);
+        if (single) hours.push({ kind: 'teacher_hour', tid: t.id, day: f.day, period: f.singlePeriod, label: `${t.name} · yalnızca ${dn} ${f.singlePeriod + 1}. dersi aç`, detail: 'En az saat açan seçenek; ama programda hiç pay bırakmaz. Dağıtım dakikalar sürebilir ve bazı bloklar bölünebilir.' });
+        out.push({ kind: 'teacher_day', tid: t.id, day: f.day, label: `${t.name} · ${dn} gününü aç (+${(f.periods || []).length} saat)`, detail: single ? 'Önerilen: tüm dersler yerleşiyor ve motora pay kaldığı için dağıtım daha rahat tamamlanır.' : 'Bu tek değişiklikle tüm dersler yerleşiyor.' });
       } else if (f.kind === 'soften_rule' && (S.rules || []).some(r => r.id === f.ruleId)) {
         out.push({ kind: 'soften_rule', ruleId: f.ruleId, lvl: 'HIGH', label: `“${ruleNames[f.ruleType] || 'Zorunlu kural'}” kuralını Yüksek Öncelik (esnek) yap`, detail: 'Kapalı günlere dokunmadan tüm dersler yerleşiyor; kural bazı derslerde bozulabilir.' });
       } else if (f.kind === 'unlock_all') {
         out.push({ kind: 'unlock_all', label: 'Kilitli derslerin kilidini aç', detail: 'Kilitli dersler kaydırılabildiğinde tüm dersler yerleşiyor.' });
       }
     }
-    return out;
+    return out.concat(hours); // tek saatlik seçenekler en sonda: geçerli ama yavaş
   }
 
   /* ---------- Canlı ve Birbirinden Belirgin Ders Renkleri & Hızlı Render Önbelleği ---------- */
@@ -554,6 +555,28 @@
     if (idleSaveId) { cancelIdle(idleSaveId); idleSaveId = 0; }
   }
 
+  /* Depo dolduğunda sessizce veri kaybetme: kullanıcıyı uyar, üst çubukta göster */
+  let storeState = '';
+  let storeWarnAt = 0;
+  function paintRuntime() {
+    const el = $('#topRuntime');
+    if (!el) return;
+    const full = storeState === 'full';
+    el.textContent = full ? 'Kaydedilemedi' : isMember() ? ('Üye: ' + (authUser.displayName || authUser.username)) : (bridge ? 'Masaüstü' : webApi ? 'Web' : 'Çevrimdışı');
+    el.className = 'pill ' + (full ? 'err' : isMember() || bridge ? 'ok' : webApi ? 'warn' : '');
+    el.title = full ? 'Depolama alanı dolu: son değişiklikler kaydedilemedi. JSON Yedek indirin ve kullanmadığınız alternatifleri silin.' : '';
+  }
+  function setStoreState(next) {
+    const worse = next && next !== storeState;
+    storeState = next;
+    paintRuntime();
+    if (!next || (!worse && Date.now() - storeWarnAt < 60000)) return;
+    storeWarnAt = Date.now();
+    toast(next === 'full'
+      ? 'Depolama alanı doldu: son değişiklikleriniz KAYDEDİLEMEDİ. Uygulamayı kapatmadan önce üstteki “JSON Yedek” ile indirin, sonra kullanmadığınız alternatifleri silin.'
+      : 'Depolama alanı dolmak üzere: programınız kaydedildi, ancak “Kayıtlı Dağıtımlar” listesinin tamamı saklanamadı. “JSON Yedek” indirin ve kullanmadığınız alternatifleri silin.', 15000);
+  }
+
   function flushSave(uiOnly) {
     cancelPendingSaveTimers();
     pendingUiOnly = true;
@@ -564,6 +587,7 @@
       S.updatedAt = new Date().toISOString();
       S.revision = Number(S.revision || 1) + 1;
     }
+    let stored = '';
     try {
       const hasNativePlans = Boolean(bridge && typeof bridge.saveSavedPlan === 'function');
       const lsState = (hasNativePlans && Array.isArray(S.savedPlans) && S.savedPlans.length > 5)
@@ -574,20 +598,25 @@
       try {
         const slim = Object.assign({}, S, { savedPlans: (S.savedPlans || []).slice(0, 2) });
         localStorage.setItem(LS, JSON.stringify(slim));
+        if (!bridge && (S.savedPlans || []).length > 2) stored = 'partial';
       } catch (__) {
         try {
           const noPlans = Object.assign({}, S, { savedPlans: [] });
           localStorage.setItem(LS, JSON.stringify(noPlans));
-        } catch (___) {}
+          if (!bridge && (S.savedPlans || []).length) stored = 'partial';
+        } catch (___) { stored = 'full'; }
       }
     }
     if (needHeavy) {
       dirtyDataSave = false;
       syncActiveProfileSnapshot(S);
+      // Okul kopyaları budanınca yer açılmış olabilir; vazgeçmeden önce bir kez daha dene
+      if (stored === 'full') { try { localStorage.setItem(LS, JSON.stringify(S)); stored = ''; } catch (_) {} }
       if (bridge && typeof bridge.saveProject === 'function') {
         try { bridge.saveProject(EP.stateToV3Project(S)).catch(() => {}); } catch (_) {}
       }
     }
+    setStoreState(stored);
   }
   function save(immediate) {
     bumpDataRev();
@@ -787,7 +816,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '3.0.0';
+  const APP_VER = (bridge && bridge.appVersion) || '3.0.1';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -5355,9 +5384,7 @@
         }
       }
     }
-    const rtEl = $('#topRuntime');
-    rtEl.textContent = isMember() ? ('Üye: ' + (authUser.displayName || authUser.username)) : (bridge ? 'Masaüstü' : webApi ? 'Web' : 'Çevrimdışı');
-    rtEl.className = 'pill ' + (isMember() ? 'ok' : bridge ? 'ok' : webApi ? 'warn' : '');
+    paintRuntime();
     $('#bUndo').disabled = !undo.length;
     $('#bRedo').disabled = !redo.length;
     statPill();
