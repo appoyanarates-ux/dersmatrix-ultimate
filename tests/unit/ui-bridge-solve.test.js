@@ -1910,3 +1910,54 @@ test('Ön kontrol: otomatik blok modunda bloklar bölünmeden sığmıyorsa uyar
   assert.ok(pc.some(x => x.lvl === 'err' && /en fazla 9 adet/.test(x.msg)));
   assert.ok(!pc.some(x => x.splitNeed));
 });
+
+test('Ders Kurulumu: yönetici ve "fazla ders istemiyor" sınırları dağıtımda aşılmaz, yöneticiler yük dengelemeye girmez', () => {
+  const EP = loadUiNamespace();
+  const S = EP.demo(false);
+  S.school.type = 'ilk'; S.school.mudur = ''; S.school.adminLimits = {};
+  S.cards = []; S.place = {}; S.rules = (S.rules || []).filter(r => r.type !== 'tclass');
+  S.classes = ['5/A', '5/B', '6/A', '6/B', '7/A', '7/B', '8/A', '8/B'].map((n, i) => ({ id: 'c' + i, name: n, grade: 5 + (i >> 1), closed: [] }));
+  const mk = (id, branch, x) => Object.assign({ id, name: id, branch, role: 'ogretmen', dmax: 7, wmax: 35, av: {}, extra: [] }, x);
+  S.teachers = [mk('mudur', 'Sosyal Bilgiler', { role: 'mudur' }), mk('sos1', 'Sosyal Bilgiler', { noExtra: true }), mk('yrd', 'İngilizce', { role: 'mudur_yardimcisi' }), mk('ing1', 'İngilizce'), mk('mat1', 'Matematik', { noExtra: true }), mk('mat2', 'Matematik')];
+  assert.strictEqual(EP.weeklyCapOf(S, S.teachers[0]), 2);
+  assert.strictEqual(EP.weeklyCapOf(S, S.teachers[2]), 6);
+  assert.strictEqual(EP.weeklyCapOf(S, S.teachers[1]), 21);
+  assert.strictEqual(EP.weeklyCapOf(S, S.teachers[5]), 30);
+  assert.strictEqual(EP.mandatoryAudit(S).missing.length, 8 * 11);
+  EP.addMissingMandatoryForClasses(S);
+  EP.assignCardsBalanced(S, { fromScratch: true, mode: 'brans' });
+  const L = EP.loads(S);
+  for (const t of S.teachers) assert.ok((L[t.id] || 0) <= EP.weeklyCapOf(S, t), `${t.id} sınırı aştı: ${L[t.id]}`);
+  assert.ok(L.yrd > 0);
+  assert.ok(!S.cards.some(c => ['mudur', 'yrd'].includes(c.teacherId) && S.subjects[c.subj][2] === EP.REHB));
+  // Yöneticiye fazla ders elle verilirse uyarı çıkar, dengeleme önerisine girmez
+  S.cards.filter(c => S.subjects[c.subj][2] === 'İngilizce').forEach(c => { c.teacherId = 'yrd'; });
+  assert.ok(!EP.balanceLoadSuggestions(S).some(b => ['yrd', 'mudur'].includes(b.fromId) || ['yrd', 'mudur'].includes(b.toId)));
+});
+
+test('Ders Kurulumu: seçmeli planı şubelere işlenir, fazla saatli plan uygulanmaz, plan dışı ders kaldırılır', () => {
+  const EP = loadUiNamespace();
+  const S = EP.demo(false);
+  S.school.type = 'ilk'; S.cards = []; S.place = {};
+  S.classes = [{ id: 'a', name: '5/A', grade: 5, closed: [] }, { id: 'b', name: '5/B', grade: 5, closed: [] }];
+  S.school.secPlan = { 5: { 'Okuma Becerileri': 2, "Kur'an-ı Kerim": 2, 'Halk Oyunları': 2 } };
+  assert.strictEqual(EP.applySecPlan(S).over.length, 2);
+  assert.strictEqual(S.cards.length, 0);
+  S.school.secPlan = { 5: { 'Okuma Becerileri': 2, "Kur'an-ı Kerim": 2, 'Masal ve Destanlarımız': 1 }, 'c:b': { 'Robotik Kodlama': 2, "Kur'an-ı Kerim": 2, 'Müzik (seçmeli)': 1 } };
+  assert.ok(EP.secPlanStatus(S, '5').ok && EP.secPlanStatus(S, 'c:b').ok);
+  assert.strictEqual(EP.applySecPlan(S).made.length, 6);
+  assert.ok(S.cards.some(c => c.classId === 'b' && S.subjects[c.subj][0] === 'Robotik Kodlama'));
+  delete S.school.secPlan['c:b'];
+  const r = EP.applySecPlan(S, { replace: true });
+  assert.strictEqual(r.removed, 2); assert.strictEqual(r.made.length, 2);
+  assert.strictEqual(S.cards.length, 6);
+  assert.strictEqual(EP.applySecPlan(S).made.length, 0);
+});
+
+test('TTKB çizelgeleri: ortaokul türlerinde zorunlu + seçmeli = haftalık toplam', () => {
+  const EP = loadUiNamespace();
+  for (const k of ['ilk', 'iho', 'spor_oo', 'muzik_oo']) {
+    const T = EP.TYPES[k];
+    T.grades.forEach((g, i) => assert.strictEqual(T.z.reduce((a, z) => a + z[1][i], 0) + T.sec[i], T.total[i], k + ' ' + g));
+  }
+});

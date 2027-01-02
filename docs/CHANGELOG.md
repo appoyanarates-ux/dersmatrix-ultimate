@@ -1,5 +1,16 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
+## [3.2.0] - 2027-01-02
+
+### Ders Kurulumu (Okul Ayarları)
+- **Dört adımlı kurulum**: Zorunlu dersler, seçmeli dersler, öğretmenler, dersleri dağıt. Dersler okul türünün resmî TTKB çizelgesinden gelir.
+- **Seçmeli planı**: Sınıf düzeyine ya da tek şubeye göre seçim; saat, grup ve kaç kez alınabileceği denetimi.
+- **Yönetici ders sınırı**: Ortaokulda müdür en fazla 2, müdür yardımcısı en fazla 6 saat (değiştirilebilir). Yöneticiler Yük Dengeleme Önerileri'ne girmez ve otomatik sınıf rehberi yapılmaz.
+- **Fazla ders istemiyor**: İşaretlenen öğretmene aylık karşılığı + zorunlu ek dersin üstünde ders verilmez (branş öğretmeninde 21 saat).
+- **Mevzuat üst sınırı**: Otomatik dağıtım branş öğretmenine 30 saatin üstünde ders vermez; elle aşılırsa uyarı çıkar (2006/11350 sayılı Karar, md. 5–6).
+- **Düzeltme**: Müzik Ortaokulu 8. sınıf seçmelilerine “Oyun ve Oyun Etkinlikleri” eklendi (114 sayılı karar). İmam hatip ortaokulunda aranmayan “üç gruptan birer ders” uyarısı kaldırıldı.
+- Dağıtım motorları ve kayıt biçimi değişmedi.
+
 ## [3.1.0] - 2027-01-02
 
 ### Professional Workspace

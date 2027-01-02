@@ -1043,3 +1043,27 @@ td.bad{box-shadow:inset 0 0 0 3px var(--err)}
 }
 @media(min-width:961px) and (max-width:1320px){.ws-sheet .ws-inspector-head{display:none}}
 @media(min-width:1321px) and (max-width:1440px){.schedule-card .sh td:not(.nm){min-width:22px;font-size:11px;letter-spacing:-.03em}}
+
+/* Ders Kurulumu (Okul Ayarları) */
+.dk-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.dk-steps button{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;font-weight:600;text-align:left;cursor:pointer}
+.dk-steps b{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--soft);font-size:13px}
+.dk-steps .ok b{background:var(--okBg);color:var(--ok)}
+.dk-steps .on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.dk-steps button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.dk-nav{justify-content:space-between;margin-top:14px}
+.dk-nav+*{margin-top:0}
+.dk-steps~.card+.card{margin-top:14px}
+.dk-steps~.card .msg{margin:12px 0}
+.dk-z{max-width:620px}
+.dk-z tfoot td{font-weight:650;border-top:1px solid var(--line)}
+.dk-scope{justify-content:space-between;margin-top:12px}
+.dk-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start}
+.dk-groups h3{margin-bottom:6px}
+.dk-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-bottom:1px solid var(--line);font-size:13.5px}
+.dk-row .row{gap:4px;flex-wrap:nowrap}
+.dk-row.on{background:var(--okBg)}
+.dk-row small{white-space:nowrap}
+.dk-t input:not([type=checkbox]){min-width:160px;width:100%}
+.dk-t select{min-width:130px;width:100%}
+@media(max-width:700px){.dk-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
