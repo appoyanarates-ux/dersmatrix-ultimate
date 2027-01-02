@@ -1021,3 +1021,25 @@ td.bad{box-shadow:inset 0 0 0 3px var(--err)}
 }
 @media(min-width:1800px){.ws-layout:not(.ws-sheet){grid-template-columns:minmax(0,1fr) 270px}.schedule-card .tt td.cell .s{font-size:14px}.schedule-card .sh td:not(.nm){font-size:13px;min-width:38px}}
 @media(min-width:3200px){.ws-layout:not(.ws-sheet){grid-template-columns:minmax(0,1fr) 340px}.ws-inspector .dtools .btn{font-size:18px}.schedule-card .tt td.cell{height:96px}.schedule-card .tt td.cell .s,.schedule-card .sh td:not(.nm){font-size:20px}.schedule-card .sh td.nm{font-size:19px;min-width:300px;max-width:400px}}
+
+/* Çarşafta alan tabloya kalsın: kontrol satırı tek sıra, hücreler beş günü sığdıracak ende */
+@media(min-width:961px){
+  .ws-sheet .ws-inspector{display:flex;align-items:center;gap:8px;padding:4px 8px}
+  .ws-sheet .ws-inspector .dtools{order:-1;flex:1;gap:2px}
+  .ws-sheet .ws-inspector .dtools .btn{min-height:32px;padding:3px 8px}
+  .ws-sheet .ws-inspector-head{flex:none}
+  .ws-sheet .ws-inspector-head h2,.ws-sheet .schedule-title{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .ws-sheet .ws-inspector-meta{display:none}
+  .ws-layout.ws-sheet{gap:10px}
+}
+@media(min-width:961px) and (max-width:1799px){
+  .schedule-card .sh td:not(.nm){min-width:24px;font-size:11.5px;letter-spacing:-.01em}
+  .schedule-card .sh td.nm{min-width:112px;max-width:150px;font-size:12px;padding:0 5px}
+  .schedule-card .sh td.nm small{font-size:11px}
+}
+@media(min-width:961px) and (max-width:1320px){
+  .schedule-card .sh td:not(.nm){min-width:22px;font-size:10.5px;letter-spacing:-.02em}
+  .schedule-card .sh td.nm{min-width:108px;max-width:124px;font-size:11.5px;padding:0 4px}
+}
+@media(min-width:961px) and (max-width:1320px){.ws-sheet .ws-inspector-head{display:none}}
+@media(min-width:1321px) and (max-width:1440px){.schedule-card .sh td:not(.nm){min-width:22px;font-size:11px;letter-spacing:-.03em}}
