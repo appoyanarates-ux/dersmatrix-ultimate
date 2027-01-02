@@ -75,14 +75,14 @@
     return {
       v: 3,
       schemaVersion: 3,
-      appVersion: '3.1.0',
+      appVersion: '3.2.0',
       id: uid(),
       revision: 1,
       updatedAt: new Date().toISOString(),
       school: {
         name: 'Yeni Okul', year: '2026-2027', mudur: '', mudurYardimcisi: '', myard: [], donem: '1. Dönem',
         donemBas: '', donemBit: '', type: 'ilk', educationMode: 'full_day',
-        D: 5, P: 7, start: '08:30', morningStart: '07:30', afternoonStart: '13:00', len: 40, brk: 10, lunchAfter: 5, lunchLen: 40, customTimes: []
+        D: 5, P: 7, start: '08:30', morningStart: '07:30', afternoonStart: '13:00', len: 40, brk: 10, lunchAfter: 5, lunchLen: 40, customTimes: [], adminLimits: {}, secPlan: {}
       },
       buildings: [{ id: bId, name: 'Ana Bina', code: 'B1', transitionPeriods: {} }],
       rooms: [{ id: uid(), name: 'Derslik 101', type: 'classroom', buildingId: bId, capacity: 32, closed: [] }],
@@ -302,6 +302,8 @@
     o = Object.assign(b, o);
     o.school = Object.assign(b.school, o.school || {});
     if (!Array.isArray(o.school.myard)) o.school.myard = [];
+    if (!o.school.adminLimits || typeof o.school.adminLimits !== 'object') o.school.adminLimits = {};
+    if (!o.school.secPlan || typeof o.school.secPlan !== 'object') o.school.secPlan = {};
     if (!Array.isArray(o.school.customTimes)) o.school.customTimes = [];
     if (o.school.mudurYardimcisi == null) o.school.mudurYardimcisi = '';
     if (!o.school.mudur && o.report && o.report.mudur) o.school.mudur = o.report.mudur;
@@ -477,7 +479,7 @@
     const cleanUiState = sanitizeExportProject(S);
     return {
       schemaVersion: 3,
-      appVersion: '3.1.0',
+      appVersion: '3.2.0',
       id: S.id || uid(),
       revision: Number(S.revision || 1),
       updatedAt: new Date().toISOString(),
@@ -771,6 +773,41 @@
     }
     return { tot, per };
   }
+  /* ---------- Mevzuat ders saati sınırları (2006/11350 sayılı Karar, md. 5 ve 6) ---------- */
+  const ATOLYE_BRANS = /teknoloj(i|iler)i$|teknolojisi|atölye|meslek \/ alan/i;
+  const ALAN_TEKNO_HARIC = /öğretim teknolojileri|^bilişim/i;
+  function adminKindOf(S, t) {
+    const k = typeof EP.staffAdminKind === 'function' ? EP.staffAdminKind(S, t) : (t && t.role);
+    return k === 'mudur' || k === 'mudur_yardimcisi' ? k : '';
+  }
+  /* Ortaokullarda müdür 2, müdür yardımcısı 6 saat; diğer türlerde Karar'daki üst sınır (6 aylık + 6 ek). Okul Ayarları'ndan değiştirilebilir. */
+  function adminLimitOf(S, kind) {
+    const own = (S.school.adminLimits || {})[kind];
+    if (own != null && own !== '' && Number.isFinite(+own)) return Math.max(0, +own);
+    const T = EP.TYPES && EP.TYPES[S.school.type];
+    return T && T.group === 'oo' ? (kind === 'mudur' ? 2 : 6) : 12;
+  }
+  /* aylik: aylık karşılığı · zorunluEk: öğretmenin kabul etmek zorunda olduğu ek ders · max: okulda verilebilecek en çok ders */
+  function legalLoadOf(S, t) {
+    const ak = adminKindOf(S, t), br = String((t && t.branch) || '');
+    if (ak) return { kind: ak, aylik: 6, zorunluEk: 0, max: adminLimitOf(S, ak) };
+    if (br === 'Sınıf Öğretmenliği' || br === 'Okul Öncesi') return { kind: 'sinif', aylik: 18, zorunluEk: 12, max: 30 };
+    if (ATOLYE_BRANS.test(br) && !ALAN_TEKNO_HARIC.test(br)) return { kind: 'atolye', aylik: 20, zorunluEk: 20, max: 44 };
+    return { kind: 'genel', aylik: 15, zorunluEk: 6, max: 30 };
+  }
+  /* Öğretmene verilebilecek haftalık en çok ders ve bu sınırın nedeni */
+  function weeklyCapInfo(S, t) {
+    const wk = schoolWeeklyMax(S), lg = legalLoadOf(S, t);
+    let cap = +t.wmax || wk, why = 'wmax';
+    if (lg.kind === 'mudur' || lg.kind === 'mudur_yardimcisi') {
+      if (lg.max < cap) { cap = lg.max; why = lg.kind; }
+    } else if (t.noExtra) {
+      const z = lg.aylik + lg.zorunluEk;
+      if (z < cap) { cap = z; why = 'noExtra'; }
+    } else if (S.school.type !== 'ozel_ogretim' && lg.max < cap) { cap = lg.max; why = 'mevzuat'; }
+    return { cap, why, legal: lg };
+  }
+  const weeklyCapOf = (S, t) => weeklyCapInfo(S, t).cap;
   function classHours(S, id) { return S.cards.filter(c => c.classId === id).reduce((a, c) => a + (+c.hours || 0), 0); }
   function classOpen(S, c) {
     const D = +S.school.D, P = +S.school.P, cl = new Set(c.closed || []);
@@ -974,7 +1011,7 @@
     mode = mode || S.ui.amode;
     if (mode === 'off') return null;
     const br = SB(S, card.subj), h = +card.hours || 0, wkMax = schoolWeeklyMax(S);
-    const cap = t => Math.min(+t.wmax || wkMax, openOf(S, t).tot) - (L[t.id] || 0) >= h && !tcViolation(S, t, card);
+    const cap = t => Math.min(weeklyCapOf(S, t), openOf(S, t).tot) - (L[t.id] || 0) >= h && !tcViolation(S, t, card);
     const inCls = {};
     for (const c of S.cards) if (c.classId === card.classId && c.teacherId && c.id !== card.id) inCls[c.teacherId] = (inCls[c.teacherId] || 0) + (+c.hours || 0);
     const order = (a, b) => ((inCls[b.id] ? 1 : 0) - (inCls[a.id] ? 1 : 0)) || (L[a.id] || 0) - (L[b.id] || 0);
@@ -986,8 +1023,8 @@
       const rc = {};
       for (const c of S.cards) if (c.id !== card.id && c.classId !== card.classId && c.teacherId && SB(S, c.subj) === EP.REHB) rc[c.teacherId] = (rc[c.teacherId] || 0) + 1;
       for (const c of S.classes) if (c.id !== card.classId && c.rehber) rc[c.rehber] = (rc[c.rehber] || 0) + 1;
-      pool = S.teachers.filter(t => inCls[t.id] && cap(t)).sort((a, b) => (rc[a.id] || 0) - (rc[b.id] || 0) || (inCls[b.id] || 0) - (inCls[a.id] || 0));
-      if (!pool.length) pool = S.teachers.filter(cap).sort((a, b) => (rc[a.id] || 0) - (rc[b.id] || 0) || (L[a.id] || 0) - (L[b.id] || 0));
+      pool = S.teachers.filter(t => inCls[t.id] && !adminKindOf(S, t) && cap(t)).sort((a, b) => (rc[a.id] || 0) - (rc[b.id] || 0) || (inCls[b.id] || 0) - (inCls[a.id] || 0));
+      if (!pool.length) pool = S.teachers.filter(t => !adminKindOf(S, t) && cap(t)).sort((a, b) => (rc[a.id] || 0) - (rc[b.id] || 0) || (L[a.id] || 0) - (L[b.id] || 0));
       return pool[0] ? { t: pool[0], m: 'rehber' } : null;
     }
     pool = S.teachers.filter(t => t.branch === br && cap(t)).sort(order);
@@ -1026,7 +1063,7 @@
     mode = (mode && mode !== 'off') ? mode : ((S.ui && S.ui.amode && S.ui.amode !== 'off') ? S.ui.amode : 'brans_ek');
     const br = SB(S, card.subj), h = +card.hours || 0, wkMax = schoolWeeklyMax(S);
     const cnt = cardCnt || {};
-    const capOf = t => (capMap && capMap[t.id] != null) ? capMap[t.id] : Math.min(+t.wmax || wkMax, openOf(S, t).tot);
+    const capOf = t => (capMap && capMap[t.id] != null) ? capMap[t.id] : Math.min(weeklyCapOf(S, t), openOf(S, t).tot);
     const cap = t => capOf(t) - (L[t.id] || 0) >= h && !tcViolation(S, t, card);
 
     if (br === EP.REHB) {
@@ -1038,13 +1075,13 @@
       const rc = {};
       for (const c of S.cards) if (c.id !== card.id && c.classId !== card.classId && c.teacherId && SB(S, c.subj) === EP.REHB) rc[c.teacherId] = (rc[c.teacherId] || 0) + 1;
       for (const c of S.classes) if (c.id !== card.classId && c.rehber) rc[c.rehber] = (rc[c.rehber] || 0) + 1;
-      let pool = S.teachers.filter(t => inCls[t.id] && cap(t)).sort((a, b) =>
+      let pool = S.teachers.filter(t => inCls[t.id] && !adminKindOf(S, t) && cap(t)).sort((a, b) =>
         (rc[a.id] || 0) - (rc[b.id] || 0) ||
         (L[a.id] || 0) - (L[b.id] || 0) ||
         (inCls[b.id] || 0) - (inCls[a.id] || 0)
       );
       if (!pool.length) {
-        pool = S.teachers.filter(cap).sort((a, b) =>
+        pool = S.teachers.filter(t => !adminKindOf(S, t) && cap(t)).sort((a, b) =>
           (rc[a.id] || 0) - (rc[b.id] || 0) ||
           (L[a.id] || 0) - (L[b.id] || 0) ||
           String(a.name || '').localeCompare(String(b.name || ''), 'tr')
@@ -1125,7 +1162,7 @@
     const wkMax = schoolWeeklyMax(S);
     const capMap = {};
     for (const t of (S.teachers || [])) {
-      capMap[t.id] = Math.min(+t.wmax || wkMax, openOf(S, t).tot);
+      capMap[t.id] = Math.min(weeklyCapOf(S, t), openOf(S, t).tot);
     }
 
     const L = loads(S);
@@ -1179,7 +1216,7 @@
     )];
 
     for (const br of branchesInScope) {
-      const brTeachers = (S.teachers || []).filter(t => t.branch === br);
+      const brTeachers = (S.teachers || []).filter(t => t.branch === br && !adminKindOf(S, t));
       if (brTeachers.length < 2) continue;
       for (let iter = 0; iter < 60; iter++) {
         brTeachers.sort((a, b) => (L[b.id] || 0) - (L[a.id] || 0));
@@ -1292,7 +1329,7 @@
       if (!t) {
         const inCls = {};
         for (const x of S.cards) if (x.classId === c.id && x.teacherId && SB(S, x.subj) !== EP.REHB) inCls[x.teacherId] = (inCls[x.teacherId] || 0) + (+x.hours || 0);
-        const cand = S.teachers.filter(x => !used.has(x.id)).sort((a, b) => (inCls[b.id] || 0) - (inCls[a.id] || 0) || (L[a.id] || 0) - (L[b.id] || 0));
+        const cand = S.teachers.filter(x => !used.has(x.id) && !adminKindOf(S, x)).sort((a, b) => (inCls[b.id] || 0) - (inCls[a.id] || 0) || (L[a.id] || 0) - (L[b.id] || 0));
         t = cand[0] || null;
       }
       if (t) { used.add(t.id); if (c.rehber !== t.id) n++; setRehber(S, c, t.id); }
@@ -1709,15 +1746,20 @@
       }
     }
 
-    const wkMaxAlert = schoolWeeklyMax(S);
     for (const t of (S.teachers || [])) {
       const l = L[t.id] || 0;
-      const wm = +t.wmax || wkMaxAlert;
+      const ci = weeklyCapInfo(S, t), wm = ci.cap;
       if (l > wm) {
+        const txt = {
+          mudur: ['okul müdürü için belirlenen sınırı', 'Fazla dersi başka bir öğretmene aktarın. Sınırı Okul Ayarları → Ders Kurulumu ekranından değiştirebilirsiniz.'],
+          mudur_yardimcisi: ['müdür yardımcısı için belirlenen sınırı', 'Fazla dersi başka bir öğretmene aktarın. Sınırı Okul Ayarları → Ders Kurulumu ekranından değiştirebilirsiniz.'],
+          noExtra: ['“fazla ders istemiyor” sınırını', 'Zorunlu ders yükünün (aylık karşılığı + zorunlu ek ders) üstündeki dersleri başka bir öğretmene aktarın.'],
+          mevzuat: ['mevzuattaki haftalık üst sınırı', 'Ders ve Ek Ders Saatlerine İlişkin Karar md. 5–6: aylık karşılığı ve ek ders toplamı bu sınırı geçemez.']
+        }[ci.why] || ['haftalık üst sınırını', 'Öğretmenin ders yükünü azaltın veya haftalık üst sınırını güncelleyin.'];
         out.push({
-          type: 'wmax_over', lvl: 'warn', teacherId: t.id, load: l, wmax: wm,
-          msg: `${esc(t.name)} haftalık üst sınırını aşıyor (${l}/${wm} saat).`,
-          sug: 'Öğretmenin ders yükünü azaltın veya haftalık üst sınırını güncelleyin.',
+          type: 'wmax_over', lvl: 'warn', teacherId: t.id, load: l, wmax: wm, why: ci.why,
+          msg: `${esc(t.name)} ${txt[0]} aşıyor (${l}/${wm} saat).`,
+          sug: txt[1],
           go: 'teachers', id: t.id
         });
       }
@@ -2691,13 +2733,15 @@
     const capMap = {};
     for (const t of S.teachers) {
       const openTot = openOf(S, t).tot || wkMax;
-      capMap[t.id] = Math.min(+t.wmax || wkMax, openTot);
+      capMap[t.id] = Math.min(weeklyCapOf(S, t), openTot);
     }
     const suggestions = [];
     const usedCards = new Set();
 
     // 1. Önce kapasite/üst sınır aşan öğretmenler, ardından yüksek yüklüler
-    const donors = S.teachers.slice().sort((a, b) => {
+    // Okul müdürü ve müdür yardımcısı dengelemeye girmez: ne ders alır ne de dersi önerilir
+    const pool = S.teachers.filter(t => !adminKindOf(S, t));
+    const donors = pool.slice().sort((a, b) => {
       const aOver = (simL[a.id] || 0) - capMap[a.id];
       const bOver = (simL[b.id] || 0) - capMap[b.id];
       return bOver - aOver || (simL[b.id] || 0) - (simL[a.id] || 0);
@@ -2718,7 +2762,7 @@
         let bestScore = -1e9;
         let bestKind = '';
 
-        for (const toT of S.teachers) {
+        for (const toT of pool) {
           if (toT.id === fromT.id) continue;
           const m = modeFor(S, toT, card);
           if (m !== 'brans' && m !== 'ttkb') continue;
@@ -2820,6 +2864,121 @@
       }
     }
     return made;
+  }
+
+  /* ---------- Ders Kurulumu: seçmeli planı, çizelge denetimi, branş ihtiyacı ---------- */
+  const trLow = x => String(x || '').trim().toLocaleLowerCase('tr');
+  function secPlanKey(S, c) { const p = S.school.secPlan || {}; return p['c:' + c.id] ? 'c:' + c.id : String(c.grade); }
+  function secPlanFor(S, c) { return (S.school.secPlan || {})[secPlanKey(S, c)] || {}; }
+  /* scope: '5' (düzey) veya 'c:<şube id>' */
+  function secPlanStatus(S, scope) {
+    const T = typeOf(S), cls = String(scope).startsWith('c:') ? S.classes.find(c => 'c:' + c.id === scope) : null;
+    const g = cls ? +cls.grade : +scope, plan = (S.school.secPlan || {})[scope] || {}, pool = poolFor(S, T, g), lim = secLimit(T, g);
+    const groups = {}; let sum = 0;
+    for (const p of pool) if (+plan[p.name] > 0) { sum += +plan[p.name]; groups[p.grp] = (groups[p.grp] || 0) + (+plan[p.name]); }
+    const missingGroups = T && T.groupRule ? T.groups.filter(k => pool.some(p => p.grp === k) && !groups[k]) : [];
+    return { grade: g, cls, plan, pool, lim, sum, groups, missingGroups, ok: lim > 0 && sum === lim && !missingGroups.length };
+  }
+  /* Öğrencinin 5–8 boyunca alacağı dersler üzerinden çizelge açıklamalarındaki kurallar */
+  function secPlanWarnings(S) {
+    const T = typeOf(S), P = S.school.secPlan || {}, out = [];
+    if (!T) return out;
+    const gs = T.grades.filter(g => P[g] && Object.values(P[g]).some(h => +h > 0) && secLimit(T, g) > 0);
+    const times = {}, grpH = {};
+    for (const g of gs) for (const p of poolFor(S, T, g)) if (+P[g][p.name] > 0) {
+      (times[p.name] = times[p.name] || { max: p.times, gs: [] }).gs.push(g);
+      grpH[p.grp] = (grpH[p.grp] || 0) + (+P[g][p.name]);
+    }
+    for (const [n, x] of Object.entries(times)) if (x.max && x.gs.length > x.max) out.push(`“${n}” en fazla ${x.max} kez alınabilir; planda ${x.gs.length} sınıf düzeyinde seçili (${x.gs.join(', ')}). Aynı öğrenciler dersi yeniden almış olur.`);
+    if (T.grpTotal && gs.length === T.grades.filter(g => secLimit(T, g) > 0).length)
+      for (const k of T.groups) if ((grpH[k] || 0) !== T.grpTotal) out.push(`${EP.GRP[k]}: ${T.grades[0]}–${T.grades[T.grades.length - 1]}. sınıflar toplamı ${grpH[k] || 0} saat; çizelge açıklaması her gruptan toplam ${T.grpTotal} saat istiyor.`);
+    return out;
+  }
+  function secPlanFromClasses(S) {
+    const T = typeOf(S), plan = {}; let n = 0;
+    if (!T) return 0;
+    for (const g of T.grades) {
+      const pool = new Map(poolFor(S, T, g).map(p => [trLow(p.name), p]));
+      const all = S.classes.filter(c => +c.grade === +g).map(c => {
+        const o = {};
+        for (const x of S.cards) if (x.classId === c.id && x.kind === 'secmeli') { const p = pool.get(trLow(SN(S, x.subj))); if (p) o[p.name] = +x.hours; }
+        return { c, o, k: JSON.stringify(Object.entries(o).sort()) };
+      }).filter(x => x.k !== '[]');
+      if (!all.length) continue;
+      const cnt = {}; for (const x of all) cnt[x.k] = (cnt[x.k] || 0) + 1;
+      const top = all.slice().sort((a, b) => cnt[b.k] - cnt[a.k])[0];
+      plan[g] = top.o; n++;
+      for (const x of all) if (x.k !== top.k) plan['c:' + x.c.id] = x.o;
+    }
+    if (n) S.school.secPlan = plan;
+    return n;
+  }
+  /* Planı şubelere işler. replace: planda olmayan seçmelileri kaldırır. Saati çizelgeyi aşan plan uygulanmaz. */
+  function applySecPlan(S, opts) {
+    const o = opts || {}, T = typeOf(S), res = { made: [], changed: 0, removed: 0, over: [], conflict: [] };
+    if (!T) return res;
+    for (const c of S.classes) {
+      const key = secPlanKey(S, c), plan = Object.entries(secPlanFor(S, c)).filter(x => +x[1] > 0);
+      if (!plan.length) continue;
+      const st = secPlanStatus(S, key);
+      if (st.sum > st.lim) { res.over.push(c.name); continue; }
+      const want = new Set(plan.map(x => trLow(x[0])));
+      if (o.replace) {
+        const drop = S.cards.filter(x => x.classId === c.id && x.kind === 'secmeli' && !want.has(trLow(SN(S, x.subj))));
+        for (const x of drop) { dropPlace(S, x.id); res.removed++; }
+        if (drop.length) { const ids = new Set(drop.map(x => x.id)); S.cards = S.cards.filter(x => !ids.has(x.id)); }
+      }
+      for (const [name, h] of plan) {
+        if (!st.pool.some(p => p.name === name && p.opts.includes(+h))) continue;
+        const k = ensureSubj(S, name, c.grade), cur = findClassSubjCard(S, c.id, k);
+        if (cur && cur.kind !== 'secmeli') { res.conflict.push(c.name + ' ' + name); continue; }
+        if (cur) { if (+cur.hours !== +h) { setCardHours(S, cur, +h); res.changed++; } continue; }
+        if (clsStat(S, c).s + (+h) > st.lim) { res.conflict.push(c.name + ' ' + name); continue; }
+        const nc = newCard(S, c.id, k, +h, 'secmeli'); if (nc) res.made.push(nc);
+      }
+    }
+    return res;
+  }
+  function setCardHours(S, c, h) { c.hours = +h; delete c.bmode; delete c.bpats; c.pattern = effPats(S, c)[0]; dropPlace(S, c.id); }
+  /* Zorunlu dersleri resmî çizelgeyle karşılaştırır */
+  function mandatoryAudit(S) {
+    const T = typeOf(S), out = { missing: [], diff: [] };
+    if (!T) return out;
+    for (const c of S.classes) {
+      const mine = new Map(S.cards.filter(x => x.classId === c.id).map(x => [trLow(SN(S, x.subj)), x]));
+      for (const z of zFor(S, T, c.grade)) {
+        const x = mine.get(trLow(z.name));
+        if (!x) out.missing.push({ cls: c, name: z.name, hours: z.hours });
+        else if (x.kind !== 'secmeli' && +x.hours !== +z.hours) out.diff.push({ cls: c, card: x, name: z.name, hours: z.hours, cur: +x.hours });
+      }
+    }
+    return out;
+  }
+  /* Branş bazında gereken saat, mevcut kapasite ve eksik öğretmen sayısı */
+  function branchNeeds(S) {
+    const m = {}, row = b => (m[b] = m[b] || { branch: b, hours: 0, teachers: 0, admins: 0, cap: 0, open: 0 });
+    for (const c of S.cards) { const b = SB(S, c.subj); if (b && b !== EP.REHB) { row(b).hours += +c.hours || 0; if (!c.teacherId) row(b).open += +c.hours || 0; } }
+    for (const t of S.teachers) if (m[t.branch]) {
+      const r = m[t.branch]; r.teachers++; if (adminKindOf(S, t)) r.admins++;
+      r.cap += Math.min(weeklyCapOf(S, t), openOf(S, t).tot);
+    }
+    const wk = schoolWeeklyMax(S);
+    return Object.values(m).map(r => {
+      const one = Math.min(wk, legalLoadOf(S, { branch: r.branch }).max);
+      // Başka branştan öğretmene verilmiş saatler eksik sayılmaz
+      const gap = Math.max(0, r.hours - r.cap); r.short = Math.min(gap, r.open); r.covered = gap > 0 && !r.short; r.add = Math.ceil(r.short / one); return r;
+    }).sort((a, b) => b.add - a.add || b.hours - a.hours || a.branch.localeCompare(b.branch, 'tr'));
+  }
+  /* Boşta kalan her dersin nedeni */
+  function unassignedReasons(S) {
+    const L = loads(S);
+    return S.cards.filter(c => !c.teacherId).map(c => {
+      const b = SB(S, c.subj), h = +c.hours || 0;
+      const el = S.teachers.filter(t => ['brans', 'ttkb', 'ek', 'rehber'].includes(modeFor(S, t, c)));
+      const why = !el.length ? 'Bu dersi okutabilecek öğretmen yok'
+        : el.every(t => Math.min(weeklyCapOf(S, t), openOf(S, t).tot) - (L[t.id] || 0) < h) ? 'Uygun öğretmenlerin ders sınırı dolu' : 'Sınıf başına ders sınırı engelliyor ya da henüz dağıtılmadı';
+      return { card: c, cls: cName(S, c.classId), name: SN(S, c.subj), branch: b, hours: h, why };
+    });
   }
 
   function pickElectiveSubset(candidates, targetHours) {
@@ -4680,7 +4839,7 @@
           if (other.id === t.id) return false;
           const md = modeFor(S, other, cd);
           if (!['brans', 'ttkb', 'ek', 'rehber'].includes(md)) return false;
-          const oCap = Math.min(+other.wmax || wkMax, openOf(S, other).tot);
+          const oCap = Math.min(weeklyCapOf(S, other), openOf(S, other).tot);
           if (oCap - (L[other.id] || 0) < (+cd.hours || 0)) return false;
           if (tcViolation(S, other, cd)) return false;
           return true;
@@ -5415,7 +5574,7 @@
         const eligibles = (S.teachers || []).filter(cand => {
           const md = modeFor(S, cand, cd);
           if (!['brans', 'ttkb', 'ek', 'rehber'].includes(md)) return false;
-          const cap = Math.min(+cand.wmax || wkMaxSchool, openOf(S, cand).tot);
+          const cap = Math.min(weeklyCapOf(S, cand), openOf(S, cand).tot);
           if (cap - (L[cand.id] || 0) < (+cd.hours || 0)) return false;
           if (tcViolation(S, cand, cd)) return false;
           return true;
@@ -5946,7 +6105,7 @@
           if (otherT.id === t.id) return false;
           const md = modeFor(S, otherT, cd);
           if (!['brans', 'ttkb', 'ek', 'rehber'].includes(md)) return false;
-          const cap = Math.min(+otherT.wmax || wkMaxSchool, openOf(S, otherT).tot);
+          const cap = Math.min(weeklyCapOf(S, otherT), openOf(S, otherT).tot);
           if (cap - (L[otherT.id] || 0) < (+cd.hours || 0)) return false;
           if (tcViolation(S, otherT, cd)) return false;
           return true;
@@ -6168,6 +6327,8 @@
     isRehberCard, scheduleInputHash, assignmentAlerts, balanceLoadSuggestions,
     parseBulkTeachers, parseBulkClasses,
     schoolWeeklyMax, syncTeachersWithSchoolLimits, addMissingMandatoryForClasses, autoFillElectives, autoFillAndAssignElectives, collectClassGaps,
+    weeklyCapOf, weeklyCapInfo, legalLoadOf, adminKindOf, adminLimitOf,
+    secPlanStatus, secPlanWarnings, secPlanFromClasses, applySecPlan, setCardHours, mandatoryAudit, branchNeeds, unassignedReasons,
     schoolTypeKey, schoolTypeLabel, hasWorkspaceData, createCleanSchoolState, summarizeWorkspace,
     buildFreeDayContext, teacherClosedDays, teacherMinDistinctDays, canTeacherHaveFreeDay, teacherMaxFreeDays, reconcileTeacherFreeDayTarget, pickBestFreeDayForTeacher, applyFreeDayClose, assignFreeDaysToOpenTeachers,
     recommendFreeDaysForSchedule, applyRecommendedFreeDays, calculateFreeDayPlan, transferSelectedFreeDays,

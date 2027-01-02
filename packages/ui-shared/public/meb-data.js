@@ -903,7 +903,8 @@
   // Spor Ortaokulu (TTKB 113): tüm seçmeli dersler 5–8. sınıflarda uygun düzeylerde 1 saat
   const POOL_SPOR_OO = POOL_ILK.map(([nm, grp, tm, pat]) => [nm, grp, tm, pat.split('|').map(x => (x ? '1' : '')).join('|')]);
   // Güzel Sanatlar Müzik Ortaokulu (TTKB 114): Müzik (seçmeli) hariç tümü 1 saat
-  const POOL_MUZIK_OO = POOL_SPOR_OO.filter(r => r[0] !== 'Müzik (seçmeli)');
+  const POOL_MUZIK_OO = POOL_SPOR_OO.filter(r => r[0] !== 'Müzik (seçmeli)')
+    .map(r => (r[0] === 'Oyun ve Oyun Etkinlikleri' ? [r[0], r[1], r[2], '1|1|1|1'] : r)); // 114 sayılı karar: 8. sınıfta da okutulur
 
   /* ---- 2. Genel Ortaöğretim (Anadolu, Fen, Sosyal Bilimler + Hazırlık) Seçmeli Havuzları (TTKB 05) ---- */
   const POOL_AL = [
@@ -1283,7 +1284,7 @@
     ilk: {
       ad: 'Ortaokul', kisa: 'Ortaokul', group: 'oo', grades: [5, 6, 7, 8], src: SRC.ilk,
       kaynak: 'TTKB 23.09.2026 tarih ve 115 sayılı karar · Ortaokul (5–8. sınıf)', officialApproved: false,
-      total: [35, 35, 35, 35], sec: [5, 5, 5, 6], P: 7, poolGrades: [5, 6, 7, 8], pool: POOL_ILK, groups: ['ITB', 'DAD', 'KSS'], groupRule: true,
+      total: [35, 35, 35, 35], sec: [5, 5, 5, 6], P: 7, poolGrades: [5, 6, 7, 8], pool: POOL_ILK, groups: ['ITB', 'DAD', 'KSS'], groupRule: true, grpTotal: 7,
       z: [
         ['Türkçe', [6, 6, 5, 5]], ['Matematik', [5, 5, 5, 5]], ['Fen Bilimleri', [4, 4, 4, 4]],
         ['Sosyal Bilgiler', [3, 3, 3, 0]], ['T.C. İnkılap Tarihi ve Atatürkçülük', [0, 0, 0, 2]], ['Yabancı Dil', [3, 3, 4, 4]],
@@ -1295,7 +1296,7 @@
     iho: {
       ad: 'İmam Hatip Ortaokulu', kisa: 'İmam Hatip Ortaokulu', group: 'oo', grades: [5, 6, 7, 8], src: SRC.iho,
       kaynak: 'TTKB 23.09.2026 tarih ve 117 sayılı karar · 2026-2027’den itibaren', officialApproved: false,
-      total: [36, 36, 36, 36], sec: [1, 1, 1, 2], P: 8, poolGrades: [5, 6, 7, 8], pool: POOL_IHO, groups: ['ITB', 'DAD', 'KSS'], groupRule: true,
+      total: [36, 36, 36, 36], sec: [1, 1, 1, 2], P: 8, poolGrades: [5, 6, 7, 8], pool: POOL_IHO, groups: ['ITB', 'DAD', 'KSS'], groupRule: false,
       z: [
         ['Türkçe', [6, 6, 5, 5]], ['Matematik', [5, 5, 5, 5]], ['Fen Bilimleri', [4, 4, 4, 4]], ['Sosyal Bilgiler', [3, 3, 3, 0]],
         ['T.C. İnkılap Tarihi ve Atatürkçülük', [0, 0, 0, 2]], ['Yabancı Dil', [3, 3, 4, 4]], ['Din Kültürü ve Ahlak Bilgisi', [2, 2, 2, 2]],

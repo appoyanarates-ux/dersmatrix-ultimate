@@ -820,7 +820,7 @@
     $('#mX').addEventListener('click', () => { M.innerHTML = ''; });
   }
 
-  const APP_VER = (bridge && bridge.appVersion) || '3.1.0';
+  const APP_VER = (bridge && bridge.appVersion) || '3.2.0';
   let updateInfo = null;
   let updateProgress = null;
   const isMember = () => Boolean(authUser && (authUser.loggedIn || authUser.entitlementValid));
@@ -1393,6 +1393,7 @@
     get updateProgress() { return updateProgress; },
     isMember: () => isMember(),
     H, colorOf, SN, SS, SB,
+    get BRANS() { return BRANS; },
     fmtUpdateSize: u => fmtUpdateSize(u),
     getHist, snap, commit, save, saveUi, bumpDataRev, getOcc, getLoads, toast, ask, go, render,
     downloadBlob, fileName, projJson, showText, requireCloudMembership,
@@ -1416,7 +1417,7 @@
     }
   });
   const {
-    loadBalanceCardHtml, savedPlansCard, ruleComplianceCardHtml,
+    loadBalanceCardHtml, vDersKurulum, savedPlansCard, ruleComplianceCardHtml,
     vAnalytics, vDuty, vProje, vAccount, vSystem, vHelp,
     openComparePlansModal, openBulkImportModal, openQuickJump
   } = OPS;
@@ -1551,15 +1552,17 @@
   }
 
   function vOkul() {
-    const s = S.school, tm = EP.times(S), T = EP.typeOf(S), stab = S.ui.stab === 'rooms' ? 'rooms' : S.ui.stab === 'classes' ? 'classes' : 'genel';
+    const s = S.school, tm = EP.times(S), T = EP.typeOf(S), stab = S.ui.stab === 'rooms' ? 'rooms' : S.ui.stab === 'classes' ? 'classes' : S.ui.stab === 'dersler' ? 'dersler' : 'genel';
     const hasCustomTimes = Array.isArray(s.customTimes) && s.customTimes.some(x => x && (x.start || x.end));
     const head = H('Okul Ayarları', 'Okul adı, okul müdürü, müdür yardımcısı, ders/zil saatleri, sınıflar/şubeler ve derslik ayarlarını tek merkezden belirleyin; tüm raporlarda ve çıktılarda otomatik kullanılır.');
     const tabs = `<div class="tabs" style="margin-bottom:14px;display:inline-flex">
       <button data-act="stab" data-v="genel" class="${stab === 'genel' ? 'on' : ''}">Genel Bilgiler, Zil ve Yönetim</button>
       <button data-act="stab" data-v="classes" class="${stab === 'classes' ? 'on' : ''}">Sınıflar ve Şubeler (${S.classes.length} şube)</button>
+      <button data-act="stab" data-v="dersler" class="${stab === 'dersler' ? 'on' : ''}">Ders Kurulumu (MEB)</button>
       <button data-act="stab" data-v="rooms" class="${stab === 'rooms' ? 'on' : ''}">Derslikler ve Binalar (${(S.rooms || []).length} derslik · ${(S.buildings || []).length} bina)</button>
     </div>`;
     if (stab === 'classes') return head + tabs + classesContent();
+    if (stab === 'dersler') return head + tabs + vDersKurulum();
     if (stab === 'rooms') return head + tabs + roomsContent();
     return head + tabs +
       `<div class="grid2 school-grid"><div class="card"><h2>Kurum, Yönetim ve Okul Türü</h2><div class="fields" style="margin-top:12px">
@@ -1741,7 +1744,7 @@
     const myCards = S.cards.filter(c => c.teacherId === t.id).sort((a, b) => cName(a.classId).localeCompare(cName(b.classId), 'tr') || SN(a.subj).localeCompare(SN(b.subj), 'tr'));
     const totH = myCards.reduce((a, c) => a + (+c.hours || 0), 0);
     const openH = getOpenTot(t);
-    const capH = Math.min(+t.wmax || EP.schoolWeeklyMax(S), openH);
+    const capH = Math.min(EP.weeklyCapOf(S, t), openH);
     const bransH = myCards.filter(c => ['brans', 'rehber'].includes(EP.tMode(S, c))).reduce((a, c) => a + (+c.hours || 0), 0);
     const ttkbH = myCards.filter(c => ['ttkb', 'ttkb_cert'].includes(EP.tMode(S, c))).reduce((a, c) => a + (+c.hours || 0), 0);
     const disH = totH - bransH - ttkbH;
@@ -2294,6 +2297,7 @@
           <label class="f">Günlük en fazla ders<input type="number" min="1" max="12" data-t="${t.id}" data-f="dmax" value="${t.dmax}"></label>
           <label class="f">En fazla ardışık (0 = sınırsız)<input type="number" min="0" max="12" data-t="${t.id}" data-f="cmax" value="${t.cmax}"></label>
           <label class="f">Haftalık üst sınır (okul: ${EP.schoolWeeklyMax(S)} sa)<input type="number" min="1" max="${Math.max(60, EP.schoolWeeklyMax(S))}" data-t="${t.id}" data-f="wmax" value="${t.wmax || EP.schoolWeeklyMax(S)}"></label>
+          ${EP.adminKindOf(S, t) ? `<label class="f">Yönetici ders sınırı<input value="${EP.weeklyCapOf(S, t)} saat" disabled title="Okul Ayarları → Ders Kurulumu ekranından değiştirilir"></label>` : `<label class="f">Fazla ders<span class="row small" style="min-height:34px;padding:0 8px;border:1px solid var(--btnBdr);border-radius:6px;flex-wrap:nowrap;line-height:1.2"><input type="checkbox" data-t="${t.id}" data-f="noExtra" ${t.noExtra ? 'checked' : ''}> İstemiyor (en çok ${EP.legalLoadOf(S, t).aylik + EP.legalLoadOf(S, t).zorunluEk} saat)</span></label>`}
           <label class="f">Nöbet durumu<span class="row small" style="min-height:34px;padding:0 8px;border:1px solid var(--btnBdr);border-radius:6px;flex-wrap:nowrap;line-height:1.2"><input type="checkbox" data-t="${t.id}" data-f="dutyExempt" ${tExempt ? 'checked' : ''} ${tAdmin ? 'disabled' : ''}> ${tExempt ? esc(EP.dutyExemptReason(S, t)) : 'Öğretmen nöbeti tutar'}</span></label>
           ${tExempt ? '' : `<label class="f">Nöbet günü<select data-t="${t.id}" data-f="dutyD"><option value="">—</option>${GUN.slice(0, +S.school.D).map((g, d) => `<option value="${d}" ${EP.dutyOf(t).d === d ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
           <label class="f">Nöbet yeri<select data-t="${t.id}" data-f="dutyP">${pl.map(p => `<option ${(t.dutyP || pl[0]) === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>`}
@@ -6756,6 +6760,53 @@
         toast(`${cName(id)}: ${assignMsg(r)}`);
       } break;
       case 'stab': S.ui.stab = a.dataset.v; saveUi(); render(); break;
+      case 'dkStep': S.ui.dkStep = +a.dataset.v || 0; saveUi(); render(); scrollTo(0, 0); break;
+      case 'dkScope': S.ui.dkScope = a.dataset.v; saveUi(); render(); break;
+      case 'dkSec': {
+        snap();
+        const P = S.school.secPlan = S.school.secPlan || {}, g = P[a.dataset.v] = P[a.dataset.v] || {}, n = a.dataset.n, h = +a.dataset.h;
+        if (+g[n] === h) delete g[n]; else g[n] = h;
+        commit();
+      } break;
+      case 'dkClear': snap(); if (S.school.secPlan) delete S.school.secPlan[a.dataset.v]; commit(); break;
+      case 'dkOwn': {
+        const c = S.classes.find(x => x.id === id); if (!c) break;
+        snap(); S.school.secPlan = S.school.secPlan || {};
+        S.school.secPlan['c:' + id] = Object.assign({}, S.school.secPlan[c.grade] || {});
+        S.ui.dkScope = 'c:' + id; commit();
+      } break;
+      case 'dkFrom': {
+        if (Object.keys(S.school.secPlan || {}).length && !await ask('Plandaki seçimlerin yerine şubelerde şu an ekli olan seçmeliler alınacak.', 'Plana al')) break;
+        snap(); const n = EP.secPlanFromClasses(S); commit(); toast(n ? `${n} sınıf düzeyinin seçmelileri plana alındı.` : 'Şubelerde çizelgedeki seçmelilerden bulunamadı.');
+      } break;
+      case 'dkApply': {
+        const replace = a.dataset.v === 'replace';
+        if (replace && !await ask('Plan yapılan şubelerde, planda olmayan seçmeli dersler ve programdaki yerleri silinecek.', 'Uygula ve kaldır')) break;
+        snap(); const r = EP.applySecPlan(S, { replace }); syncSubj(); commit();
+        const m = [];
+        if (r.made.length) m.push(`${r.made.length} seçmeli ders eklendi`);
+        if (r.changed) m.push(`${r.changed} dersin saati güncellendi`);
+        if (r.removed) m.push(`${r.removed} plan dışı seçmeli kaldırıldı`);
+        if (r.over.length) m.push(`${r.over.join(', ')}: plan saati fazla olduğu için uygulanmadı`);
+        if (r.conflict.length) m.push(`yer olmadığı için eklenemeyen: ${r.conflict.slice(0, 4).join(', ')}${r.conflict.length > 4 ? ' …' : ''}`);
+        toast(m.length ? m.join(' · ') + '.' : 'Şubeler plana zaten uygun.');
+      } break;
+      case 'dkAddZ': { snap(); const made = EP.addMissingMandatoryForClasses(S); syncSubj(); commit(); toast(`${made.length} zorunlu ders şubelere eklendi.`); } break;
+      case 'dkFixH': {
+        const d = EP.mandatoryAudit(S).diff;
+        if (!d.length || !await ask(`${d.length} dersin haftalık saati resmî çizelgeye göre değiştirilecek; bu derslerin programdaki yerleri boşalacak.`, 'Çizelgeye eşitle')) break;
+        snap(); d.forEach(x => EP.setCardHours(S, x.card, x.hours)); commit(); toast(`${d.length} dersin saati çizelgeye eşitlendi.`);
+      } break;
+      case 'dkNewT': snap(); S.teachers.push({ id: uid(), name: 'Yeni Öğretmen', short: '', branch: BRANS[0], role: 'ogretmen', dutyExempt: false, dmin: 0, dmax: +S.school.P, cmax: 0, wmax: EP.schoolWeeklyMax(S), av: {}, extra: [], dutyD: '', dutyP: '', kulup: '' }); commit(); break;
+      case 'dkAddT': {
+        snap(); let n = 0;
+        for (const r of EP.branchNeeds(S)) for (let k = 0; k < r.add; k++) {
+          let i = 1; const nm = x => `${r.branch === 'Sınıf Öğretmenliği' ? 'Sınıf' : r.branch} Öğretmeni ${x}`;
+          while (S.teachers.some(t => t.name === nm(i))) i++;
+          S.teachers.push({ id: uid(), name: nm(i), short: '', branch: r.branch, role: 'ogretmen', dutyExempt: false, dmin: 0, dmax: +S.school.P, cmax: 0, wmax: EP.schoolWeeklyMax(S), av: {}, extra: [], dutyD: '', dutyP: '', kulup: '' }); n++;
+        }
+        commit(); toast(n ? `${n} öğretmen eklendi. Adlarını tablodan yazabilirsiniz.` : 'Eksik öğretmen yok.');
+      } break;
       case 'dtab': S.ui.dtab = a.dataset.v; saveUi(); render(); break;
       case 'bgFilter': S.ui.bgFilter = a.dataset.v || 'all'; saveUi(); render(); break;
       case 'bgSelPreset': {

@@ -21,7 +21,7 @@
         <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px">
           <div>
             <h2>${esc(titleText || 'Öğretmen Yük Dengeleme Önerileri')} (${bals.length})</h2>
-            <p class="small muted" style="margin-top:2px">Kapasitesi aşan veya yükü yüksek öğretmenlerden aynı branş / TTKB 9 Sayılı Karar kapsamındaki müsait öğretmenlere ders aktarım önerileri.</p>
+            <p class="small muted" style="margin-top:2px">Kapasitesi aşan veya yükü yüksek öğretmenlerden aynı branş / TTKB 9 Sayılı Karar kapsamındaki müsait öğretmenlere ders aktarım önerileri. Okul müdürü ve müdür yardımcıları bu önerilere dahil edilmez.</p>
           </div>
           ${bals.length > 1 ? '<button class="btn sm pri" data-act="applyAllLoadBalance">Tüm Önerileri Uygula</button>' : ''}
         </div>
@@ -36,6 +36,73 @@
           </tr>`).join('')}
         </tbody></table></div>` : '<div class="msg ok"><span class="ic">✓</span><div><b>Dengeli!</b> Şu an yükü aşırı olan veya aynı branş/TTKB havuzunda acil dengeleme gerektiren öğretmen görünmüyor.</div><span></span></div>'}
       </div>`;
+    }
+
+    /* ---------- Okul Ayarları → Ders Kurulumu (MEB): 4 adım ---------- */
+    function vDersKurulum() {
+      const S = C.S, T = EP.typeOf(S);
+      if (!T) return `<div class="empty">Ders çizelgesi için önce “Genel Bilgiler” sekmesinden okul türünü seçin.<br><button class="btn pri" data-act="stab" data-v="genel" style="margin-top:12px">Okul türünü seç</button></div>`;
+      const grades = T.grades.filter(g => S.classes.some(c => +c.grade === +g));
+      const au = EP.mandatoryAudit(S), needs = EP.branchNeeds(S), L = EP.loads(S);
+      const open = S.cards.filter(c => !c.teacherId);
+      const secGrades = grades.filter(g => EP.secLimit(T, g) > 0);
+      const secOk = secGrades.every(g => S.classes.filter(c => +c.grade === +g).every(c => EP.clsStat(S, c).s === EP.secLimit(T, g)));
+      const done = [S.classes.length > 0 && !au.missing.length, S.classes.length > 0 && secOk, S.teachers.length > 0 && S.cards.length > 0 && !needs.some(n => n.add), S.cards.length > 0 && !open.length];
+      const step = Math.min(3, Math.max(0, +S.ui.dkStep || 0));
+      const names = ['Zorunlu dersler', 'Seçmeli dersler', 'Öğretmenler', 'Dersleri dağıt'];
+      const bar = `<div class="dk-steps" role="tablist">${names.map((n, i) => `<button role="tab" aria-selected="${i === step}" class="${i === step ? 'on' : ''} ${done[i] ? 'ok' : ''}" data-act="dkStep" data-v="${i}"><b>${done[i] ? '✓' : i + 1}</b><span>${n}</span></button>`).join('')}</div>`;
+      const nav = `<div class="row dk-nav">${step ? `<button class="btn" data-act="dkStep" data-v="${step - 1}">← ${names[step - 1]}</button>` : '<span></span>'}${step < 3 ? `<button class="btn pri" data-act="dkStep" data-v="${step + 1}">${names[step + 1]} →</button>` : '<button class="btn pri" data-act="goFix" data-go="auto_schedule" data-id="">Ders Dağıtımı ekranına geç →</button>'}</div>`;
+      const noCls = `<div class="msg warn"><span class="ic">!</span><div><b>Henüz şube yok.</b><div class="sug">Dersler şubelere eklenir; önce şubeleri oluşturun.</div></div><button class="btn sm pri" data-act="stab" data-v="classes">Şube ekle</button></div>`;
+      const src = `<p class="small muted">${esc(T.ad)} · ${esc(T.kaynak)}${T.src ? ` · <a href="${T.src}" target="_blank" rel="noopener">Çizelgeyi aç</a>` : ''}</p>`;
+      let body = '';
+
+      if (step === 0) {
+        const rows = {}; for (const g of T.grades) for (const z of EP.zFor(S, T, g)) (rows[z.name] = rows[z.name] || {})[g] = z.hours;
+        body = `<div class="card"><h2>Zorunlu dersler</h2>${src}
+          ${!S.classes.length ? noCls : au.missing.length ? `<div class="msg warn"><span class="ic">!</span><div><b>${au.missing.length} zorunlu ders şubelere eklenmemiş.</b><div class="sug">${esc([...new Set(au.missing.map(x => x.cls.name))].slice(0, 12).join(', '))}</div></div><button class="btn sm pri" data-act="dkAddZ">Eksikleri ekle</button></div>` : `<div class="msg ok"><span class="ic">✓</span><div><b>Tüm şubelerin zorunlu dersleri ekli.</b></div><span></span></div>`}
+          ${au.diff.length ? `<div class="msg warn"><span class="ic">!</span><div><b>${au.diff.length} dersin saati çizelgeden farklı.</b><div class="sug">${au.diff.slice(0, 6).map(x => `${esc(x.cls.name)} ${esc(x.name)}: ${x.cur} sa, çizelgede ${x.hours} sa`).join(' · ')}${au.diff.length > 6 ? ' …' : ''}</div></div><button class="btn sm" data-act="dkFixH">Çizelgeye eşitle</button></div>` : ''}
+          <div class="scroll"><table class="tbl tbl-compact dk-z"><thead><tr><th>Ders</th>${T.grades.map(g => `<th class="n">${EP.gradeShort(g)}</th>`).join('')}</tr></thead><tbody>
+            ${Object.entries(rows).map(([n, h]) => `<tr><td>${esc(n)}</td>${T.grades.map(g => `<td class="n">${h[g] || ''}</td>`).join('')}</tr>`).join('')}
+          </tbody><tfoot><tr><td>Zorunlu toplam</td>${T.grades.map(g => `<td class="n">${EP.zFor(S, T, g).reduce((a, z) => a + z.hours, 0)}</td>`).join('')}</tr><tr><td>Seçmeli</td>${T.grades.map(g => `<td class="n">${EP.secLimit(T, g)}</td>`).join('')}</tr><tr><td>Haftalık toplam</td>${T.grades.map(g => `<td class="n">${EP.targetOf(T, g)}</td>`).join('')}</tr></tfoot></table></div></div>`;
+      } else if (step === 1) {
+        const scopes = T.grades.filter(g => EP.secLimit(T, g) > 0).map(String);
+        const own = Object.keys(S.school.secPlan || {}).filter(k => k.startsWith('c:') && S.classes.some(c => 'c:' + c.id === k));
+        const scope = scopes.includes(S.ui.dkScope) || own.includes(S.ui.dkScope) ? S.ui.dkScope : String(secGrades[0] != null ? secGrades[0] : scopes[0]);
+        const st = EP.secPlanStatus(S, scope), warns = EP.secPlanWarnings(S);
+        const lbl = k => k.startsWith('c:') ? EP.cName(S, k.slice(2)) + ' özel' : EP.gradeLabel(k);
+        const sibs = S.classes.filter(c => +c.grade === st.grade && !own.includes('c:' + c.id));
+        const anyPlan = Object.values(S.school.secPlan || {}).some(p => Object.values(p || {}).some(h => +h > 0));
+        body = !scopes.length ? `<div class="card"><h2>Seçmeli dersler</h2><p class="muted">Bu okul türünün çizelgesinde seçmeli ders saati yok.</p></div>` : `<div class="card"><h2>Okutulacak seçmeli dersler</h2>${src}
+          ${!S.classes.length ? noCls : ''}
+          <div class="row dk-scope"><div class="tabs">${[...scopes, ...own].map(k => { const x = EP.secPlanStatus(S, k); return `<button class="${k === scope ? 'on' : ''}" data-act="dkScope" data-v="${k}">${esc(lbl(k))} <span class="cnt">${x.sum}/${x.lim}</span></button>`; }).join('')}</div>
+            <button class="btn sm ghost" data-act="dkFrom" ${S.cards.some(c => c.kind === 'secmeli') ? '' : 'disabled'} title="Şubelerde zaten ekli olan seçmelileri plana alır">Şubelerdeki seçmelileri plana al</button></div>
+          <div class="msg ${st.sum > st.lim ? 'err' : st.ok ? 'ok' : 'info'}"><span class="ic">${st.ok ? '✓' : st.sum > st.lim ? '!' : 'i'}</span><div><b>${esc(lbl(scope))}: ${st.sum} / ${st.lim} saat seçildi.</b><div class="sug">${st.sum > st.lim ? `${st.sum - st.lim} saat fazla; bu plan şubelere uygulanmaz.` : st.sum < st.lim ? `${st.lim - st.sum} saat daha seçin.` : ''} ${st.missingGroups.length ? 'Her gruptan en az bir ders gerekir. Eksik: ' + st.missingGroups.map(k => esc(EP.GRP[k])).join(', ') + '.' : ''}</div></div>${st.sum ? `<button class="btn sm ghost" data-act="dkClear" data-v="${scope}">${st.cls ? 'Şube özelini kaldır' : 'Seçimi temizle'}</button>` : '<span></span>'}</div>
+          <div class="dk-groups">${[...T.groups, 'OZEL'].map(gk => { const it = st.pool.filter(p => p.grp === gk); return it.length ? `<section><h3>${esc(EP.GRP[gk])} <span class="muted small">${st.groups[gk] || 0} sa</span></h3>${it.map(p => `<div class="dk-row ${+st.plan[p.name] ? 'on' : ''}"><span>${esc(p.name)}${p.times ? ` <small class="muted" title="5–8. sınıflar boyunca en çok kaç kez alınabileceği">(${p.times} kez)</small>` : ''}</span><span class="row">${p.opts.map(h => `<button class="btn sm ${+st.plan[p.name] === h ? 'pri' : ''}" aria-pressed="${+st.plan[p.name] === h}" data-act="dkSec" data-v="${scope}" data-n="${esc(p.name)}" data-h="${h}">${h} sa</button>`).join('')}</span></div>`).join('')}</section>` : ''; }).join('')}</div>
+          ${!st.cls && sibs.length > 1 ? `<p class="small muted" style="margin-top:10px">Bir şube farklı seçmeli okuyacaksa: ${sibs.map(c => `<button class="btn sm ghost" data-act="dkOwn" data-id="${c.id}">${esc(c.name)} için ayrı plan</button>`).join(' ')}</p>` : ''}
+          ${warns.length ? `<div class="msg warn"><span class="ic">!</span><div><b>Çizelge açıklamalarına göre kontrol edin</b>${warns.map(w => `<div class="sug">${esc(w)}</div>`).join('')}</div><span></span></div>` : ''}
+          <div class="row" style="margin-top:12px"><button class="btn pri" data-act="dkApply" ${anyPlan && S.classes.length ? '' : 'disabled'}>Planı tüm şubelere uygula</button><button class="btn" data-act="dkApply" data-v="replace" ${anyPlan && S.classes.length ? '' : 'disabled'}>Uygula, plan dışı seçmelileri kaldır</button></div></div>`;
+      } else if (step === 2) {
+        const add = needs.reduce((a, n) => a + n.add, 0);
+        const roles = EP.STAFF_ROLES;
+        const ad = k => `<input type="number" min="0" max="12" data-k="school.adminLimits.${k}" value="${EP.adminLimitOf(S, k)}">`;
+        body = `<div class="card"><h2>Branşlara göre öğretmen ihtiyacı</h2><p class="small muted">Şubelere eklenen derslerden hesaplanır; rehberlik dersi hariçtir.</p>
+          ${needs.length ? `<div class="scroll"><table class="tbl tbl-compact"><thead><tr><th>Branş</th><th class="n">Ders saati</th><th class="n">Öğretmen</th><th class="n">Alabilecekleri saat</th><th>Durum</th></tr></thead><tbody>${needs.map(n => `<tr><td>${esc(n.branch)}</td><td class="n">${n.hours}</td><td class="n">${n.teachers}${n.admins ? ` <small class="muted">(${n.admins} yönetici)</small>` : ''}</td><td class="n">${n.cap}</td><td>${n.short ? `<span class="tag" style="background:var(--warnBg);color:var(--warn)">${n.short} saat açık · ${n.add} öğretmen eksik</span>` : `<span class="tag" style="background:var(--okBg);color:var(--ok)">${n.covered ? 'Başka branştan karşılanıyor' : 'Yeterli'}</span>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Önce zorunlu ve seçmeli dersleri şubelere ekleyin.</div>'}
+          ${add ? `<button class="btn pri" data-act="dkAddT" style="margin-top:12px">Eksik ${add} öğretmeni ekle</button> <span class="small muted">Adlarını aşağıdan yazabilirsiniz.</span>` : ''}</div>
+          <div class="card"><h2>Ders saati sınırları</h2><div class="fields3" style="margin-top:10px">
+            <label class="f">Okul müdürü en fazla (saat)${ad('mudur')}</label><label class="f">Müdür yardımcısı en fazla (saat)${ad('mudur_yardimcisi')}</label></div>
+            <p class="small muted" style="margin-top:8px">Öğretmenler: 15 saat aylık karşılığı + 6 saat zorunlu ek ders = <b>21 saat</b>. Kendi isteğiyle en fazla <b>30 saate</b> çıkabilir. “Fazla ders istemiyor” işaretlenen öğretmene 21 saatin üstünde ders verilmez. Sınıf öğretmeninde girdiği her ders zorunlu sayıldığı için sınır 30, atölye öğretmeninde 40 saattir. Kaynak: Ders ve Ek Ders Saatlerine İlişkin Karar, md. 5 ve 6.</p></div>
+          <div class="card"><div class="row" style="justify-content:space-between"><h2>Okul öğretmenleri (${S.teachers.length})</h2><div class="row"><button class="btn sm" data-act="importTeachers">Excel / e-Okul'dan aktar</button><button class="btn sm pri" data-act="dkNewT">Öğretmen ekle</button></div></div>
+          ${S.teachers.length ? `<div class="scroll"><table class="tbl tbl-compact dk-t"><thead><tr><th>Ad soyad</th><th>Branş</th><th>Görev</th><th>Fazla ders istemiyor</th><th class="n">Dersi / sınırı</th></tr></thead><tbody>${S.teachers.map(t => { const ci = EP.weeklyCapInfo(S, t), ak = EP.adminKindOf(S, t), l = L[t.id] || 0; return `<tr><td><input data-t="${t.id}" data-f="name" value="${esc(t.name)}" aria-label="Ad soyad"></td><td><select data-t="${t.id}" data-f="branch" aria-label="Branş">${C.BRANS.includes(t.branch) ? '' : `<option selected>${esc(t.branch)}</option>`}${C.BRANS.map(b => `<option ${b === t.branch ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></td><td><select data-t="${t.id}" data-f="role" aria-label="Görev">${roles.map(([k, n]) => `<option value="${k}" ${(t.role || 'ogretmen') === k ? 'selected' : ''}>${esc(n.replace(/ \(.*/, ''))}</option>`).join('')}</select></td><td style="text-align:center">${ak ? '<span class="small muted">Yönetici sınırı</span>' : `<input type="checkbox" data-t="${t.id}" data-f="noExtra" ${t.noExtra ? 'checked' : ''} aria-label="${esc(t.name)} fazla ders istemiyor">`}</td><td class="n"><b style="color:${l > ci.cap ? 'var(--err)' : 'inherit'}">${l}</b> / ${ci.cap}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Henüz öğretmen yok.</div>'}</div>`;
+      } else {
+        const rs = EP.unassignedReasons(S), by = {};
+        for (const x of rs) { const k = x.branch + '|' + x.why; (by[k] = by[k] || { b: x.branch === EP.REHB ? 'Rehberlik' : x.branch, why: x.why, h: 0, l: [] }); by[k].h += x.hours; by[k].l.push(`${x.cls} ${x.name} (${x.hours})`); }
+        const why = { mudur: 'Okul müdürü', mudur_yardimcisi: 'Müdür yardımcısı', noExtra: 'Fazla ders istemiyor', mevzuat: '', wmax: '' };
+        body = `<div class="card"><h2>Dersleri öğretmenlere dağıt</h2><p class="small muted">Dersler önce kendi branşındaki, sonra TTKB 9 sayılı Karar'a göre okutabilecek öğretmenlere eşit verilir. Yönetici ve “fazla ders istemiyor” sınırları aşılmaz.</p>
+          <div class="row" style="margin:12px 0"><button class="btn pri" data-act="autoAssignRemaining" ${open.length && S.teachers.length ? '' : 'disabled'}>Boştaki ${open.length} dersi dağıt</button><button class="btn" data-act="autoAssignScratch" ${S.cards.length && S.teachers.length ? '' : 'disabled'}>Tüm dersleri baştan dağıt</button></div>
+          ${rs.length ? `<div class="msg warn"><span class="ic">!</span><div><b>${rs.length} ders öğretmensiz (${rs.reduce((a, x) => a + x.hours, 0)} saat)</b>${Object.values(by).map(x => `<div class="sug"><b>${esc(x.b)}</b> · ${x.h} saat · ${esc(x.why)}: ${esc(x.l.slice(0, 5).join(', '))}${x.l.length > 5 ? ' …' : ''}</div>`).join('')}</div><button class="btn sm" data-act="dkStep" data-v="2">Öğretmenlere dön</button></div>` : S.cards.length ? '<div class="msg ok"><span class="ic">✓</span><div><b>Bütün derslerin öğretmeni var.</b></div><span></span></div>' : '<div class="empty">Önce dersleri şubelere ekleyin.</div>'}
+          ${S.teachers.length ? `<div class="scroll"><table class="tbl tbl-compact"><thead><tr><th>Öğretmen</th><th>Branş</th><th class="n">Toplam</th><th class="n">Aylık karşılığı</th><th class="n">Zorunlu ek ders</th><th class="n">İsteğe bağlı ek ders</th><th class="n">Sınır</th><th>Not</th></tr></thead><tbody>${S.teachers.slice().sort((a, b) => a.branch.localeCompare(b.branch, 'tr') || (L[b.id] || 0) - (L[a.id] || 0)).map(t => { const ci = EP.weeklyCapInfo(S, t), g = ci.legal, l = L[t.id] || 0, a = Math.min(l, g.aylik), z = Math.min(l - a, g.zorunluEk), e = l - a - z; return `<tr><td>${esc(t.name)}</td><td>${esc(t.branch)}</td><td class="n"><b>${l}</b></td><td class="n">${a}</td><td class="n">${z || ''}</td><td class="n">${e || ''}</td><td class="n">${ci.cap}</td><td>${l > ci.cap ? '<span class="tag" style="background:var(--errBg);color:var(--err)">Sınırı aşıyor</span>' : why[ci.why] ? `<span class="small muted">${why[ci.why]}</span>` : l < g.aylik ? '<span class="small muted">Aylık karşılığı dolmuyor</span>' : ''}</td></tr>`; }).join('')}</tbody></table></div>` : ''}</div>`;
+      }
+      return `<p class="small muted" style="margin-bottom:10px">Sırayla ilerleyin: çizelgedeki dersleri şubelere ekleyin, seçmelileri belirleyin, öğretmenleri girin, dersleri dağıtın.</p>` + bar + body + nav;
     }
 
     function savedPlansCard(compact) {
@@ -1069,6 +1136,7 @@
 
     return {
       loadBalanceCardHtml,
+      vDersKurulum,
       savedPlansCard,
       ruleComplianceCardHtml,
       vAnalytics,
