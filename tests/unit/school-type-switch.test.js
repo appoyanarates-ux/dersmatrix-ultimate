@@ -92,6 +92,7 @@ function createAppHarness(initialStorage) {
   }
 
   async function dispatchClick(actEl) {
+    actEl.closest ??= () => null;
     const ev = {
       target: {
         closest(sel) {
@@ -623,3 +624,34 @@ test('app.js & reports-doc.js: custom teacher ordering in Ogretmenler reflects i
 
 
 
+
+test('schedule workspace keeps timetable and all control actions accessible, supports drawer and focus mode', async () => {
+  const h = createAppHarness();
+  await new Promise(r => setTimeout(r, 30));
+  const view = h.elements.get('#view');
+  const click = (act, v) => h.dispatchClick({ tagName: 'BUTTON', dataset: { act, v } });
+  await h.dispatchClick({ tagName: 'BUTTON', dataset: { step: 'auto_schedule' } });
+  assert.match(view.innerHTML, /class="ws-layout /);
+  assert.match(view.innerHTML, /aria-label="Program Kontrolü"/);
+  assert.match(view.innerHTML, /class="ws-schedule"/);
+  assert.match(view.innerHTML, /class="card schedule-card"/);
+  for (const action of ['solve', 'fill', 'improve', 'quickSavePlan', 'verify', 'clearPlan', 'toggleBulkLock']) {
+    assert.ok(view.innerHTML.includes('data-act="' + action + '"'), action);
+  }
+  for (const tool of ['diag', 'sug', 'freeday', 'reh', 'lock', 'saved']) {
+    assert.ok(view.innerHTML.includes('data-v="' + tool + '"'), tool);
+  }
+  await click('dtool', 'diag');
+  assert.match(view.innerHTML, /class="ws-drawer"/);
+  assert.match(view.innerHTML, /id="diagBox"/);
+  assert.match(view.innerHTML, /class="card schedule-card"/);
+  await click('wsPanelClose');
+  assert.doesNotMatch(view.innerHTML, /class="ws-drawer"/);
+  await click('wsFocus');
+  assert.match(view.innerHTML, /data-act="wsFocus" aria-pressed="true"/);
+  await click('wsFocus');
+  assert.match(view.innerHTML, /data-act="wsFocus" aria-pressed="false"/);
+  await click('view', 'csh');
+  assert.match(view.innerHTML, /class="ws-layout ws-sheet"/);
+  assert.match(view.innerHTML, /class="sh"/);
+});

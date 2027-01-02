@@ -1,5 +1,20 @@
 # DersMatrix Ultimate (by EvrakPlus) — Değişiklik Geçmişi (CHANGELOG)
 
+## [3.1.0] - 2027-01-02
+
+### Professional Workspace
+- **Ders Dağıtımı**: Kontroller sınıf ve öğretmen programında sağda, çarşafta tek satırda durur; paneller yandan açılır ve kapatılabilir.
+- **Geniş çalışma alanı**: Sol menüyü gizleyip tabloyu büyüten görünüm.
+- **Okunabilirlik**: Haftalık programda tam ders adları; öğretmen ve görevlendirme ekranlarında liste/ayrıntı düzeni.
+- 3.0.1'deki öneri sırası, blok bölünme ve depolama uyarısı düzeltmelerini içerir.
+- Dağıtım motorları, kurallar ve kayıt biçimi değişmedi.
+
+## [3.0.1] - 2027-01-02
+
+- **Çözüm önerileri sırası**: Günü açan öneriler üstte; yalnızca tek saat açan öneri en altta ve “dakikalar sürebilir, bazı bloklar bölünebilir” notuyla gösterilir.
+- **Ön kontrol**: Otomatik blok modunda bir öğretmenin blokları bölünmeden açık saatlerine sığmıyorsa uyarı verir ve kaç bloğun bölüneceğini söyler.
+- **Depolama uyarısı**: Kayıt alanı dolduğunda değişiklikler artık sessizce kaybolmaz; uyarı çıkar ve üst çubukta “Kaydedilemedi” görünür.
+
 ## [3.0.0] - 2027-01-02
 
 ### Professional UI Edition
